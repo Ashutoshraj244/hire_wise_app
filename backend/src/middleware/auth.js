@@ -1,3 +1,4 @@
+const { signingKey } = require('../lib/config');
 const jwt = require('jsonwebtoken');
 
 function requireAuth(req, res, next) {
@@ -7,7 +8,7 @@ function requireAuth(req, res, next) {
   }
   const token = header.slice(7);
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || 'dev_secret');
+    const payload = jwt.verify(token, signingKey());
     req.user = payload;
     next();
   } catch {

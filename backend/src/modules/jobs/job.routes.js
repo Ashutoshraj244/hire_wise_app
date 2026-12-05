@@ -1,3 +1,4 @@
+const { jobAccess } = require('../../middleware/resources');
 const express = require('express');
 const multer = require('multer');
 const { requireAuth } = require('../../middleware/auth');
@@ -59,6 +60,7 @@ router.get(
 router.get(
   '/:id',
   requireAuth,
+  jobAccess,
   asyncHandler(async (req, res) => {
     const job = await Job.findById(req.params.id);
     if (!job) return res.status(404).json({ message: 'Job not found' });
@@ -69,6 +71,7 @@ router.get(
 router.patch(
   '/:id',
   requireAuth,
+  jobAccess,
   asyncHandler(async (req, res) => {
     const { title, company, description } = req.body;
     const job = await Job.findOneAndUpdate(
@@ -84,6 +87,7 @@ router.patch(
 router.delete(
   '/:id',
   requireAuth,
+  jobAccess,
   asyncHandler(async (req, res) => {
     const job = await Job.findOneAndDelete({ _id: req.params.id, createdBy: req.user.id });
     if (!job) return res.status(404).json({ message: 'Job not found' });

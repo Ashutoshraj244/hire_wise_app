@@ -1,3 +1,4 @@
+const { signingKey } = require('../../lib/config');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
@@ -5,7 +6,9 @@ const User = require('./user.model');
 const { requireAuth } = require('../../middleware/auth');
 const { asyncHandler } = require('../../middleware/errorHandler');
 
+const { rateLimit } = require('express-rate-limit');
 const router = express.Router();
+router.use(['/login', '/register'], rateLimit({ windowMs: 600000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many attempts. Try again later.' } }));
 
 const validate = (rules) => [
   ...rules,
@@ -19,8 +22,8 @@ const validate = (rules) => [
 function signToken(user) {
   return jwt.sign(
     { id: user._id, email: user.email, role: user.role },
-    process.env.JWT_SECRET || 'dev_secret',
-    { expiresIn: '7d' }
+    signingKey(),
+    { expiresIn: '4h' }
   );
 }
 
@@ -45,7 +48,7 @@ router.post(
   validate([
     body('name').notEmpty().withMessage('Name required'),
     body('email').isEmail().withMessage('Valid email required'),
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('password').isLength({ min: 10, max: 72 }).withMessage('Password must be 10 to 72 characters'),
   ]),
   asyncHandler(async (req, res) => {
     const { name, email, password } = req.body;

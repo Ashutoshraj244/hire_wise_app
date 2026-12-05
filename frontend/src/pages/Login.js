@@ -17,15 +17,9 @@ export default function Login() {
   const {
     register,
     handleSubmit,
-    setValue,
     reset,
     formState: { errors },
   } = useForm();
-
-  function fillDemo() {
-    setValue('email', 'aisha.sharma@acme.co');
-    setValue('password', 'demo1234');
-  }
 
   async function onSubmit(data) {
     setApiError('');
@@ -208,42 +202,6 @@ export default function Login() {
           </form>
         </div>
 
-        {/* Demo hint */}
-        <div
-          style={{
-            marginTop: 12,
-            padding: '10px 14px',
-            background: 'color-mix(in srgb, var(--bg-panel) 90%, transparent)',
-            backdropFilter: 'blur(8px)',
-            WebkitBackdropFilter: 'blur(8px)',
-            border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
-            borderRadius: 12,
-            fontSize: 12,
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.1)',
-          }}
-        >
-          <p style={{ color: 'var(--accent)', fontWeight: 500, marginBottom: 4 }}>Demo account</p>
-          <p style={{ color: 'var(--text-2)', lineHeight: 1.6 }}>
-            Email: <span className="mono" style={{ fontSize: 11 }}>aisha.sharma@acme.co</span>
-            <br />
-            Password: <span className="mono" style={{ fontSize: 11 }}>demo1234</span>
-          </p>
-          <button
-            onClick={fillDemo}
-            style={{
-              marginTop: 8,
-              fontSize: 11,
-              color: 'var(--accent)',
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              padding: 0,
-              textDecoration: 'underline',
-            }}
-          >
-            Fill credentials
-          </button>
-        </div>
       </div>
 
       {/* Social Links */}

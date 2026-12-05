@@ -1,3 +1,4 @@
+const { resumeAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const multer = require('multer');
 const { requireAuth } = require('../../middleware/auth');
@@ -25,6 +26,7 @@ router.post(
   '/upload',
   requireAuth,
   upload.array('resumes', 20),
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { sessionId } = req.body;
     if (!sessionId) return res.status(400).json({ message: 'sessionId required' });
@@ -63,6 +65,7 @@ router.post(
   '/parse-and-upload',
   requireAuth,
   upload.single('file'),
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { sessionId } = req.body;
     if (!sessionId) return res.status(400).json({ message: 'sessionId required' });
@@ -106,6 +109,7 @@ router.post(
 router.get(
   '/session/:sessionId',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const resumes = await Resume.find({ sessionId: req.params.sessionId })
       .select('-rawText')
@@ -118,6 +122,7 @@ router.get(
 router.delete(
   '/:id',
   requireAuth,
+  resumeAccess,
   asyncHandler(async (req, res) => {
     const resume = await Resume.findOneAndDelete({
       _id: req.params.id,

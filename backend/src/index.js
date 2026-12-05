@@ -12,10 +12,11 @@ const candidateRoutes = require('./modules/candidates/candidate.routes');
 
 const { errorHandler } = require('./middleware/errorHandler');
 
+require('./lib/config').signingKey();
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-app.use(cors({ origin: [process.env.CLIENT_URL || 'http://localhost:3000' , 'https://hire-wise-app-azure.vercel.app'] }));
+app.use(cors({ origin: (process.env.CLIENT_URL || 'http://localhost:3000').split(',').map(origin => origin.trim()) }));
 app.use(morgan('dev'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

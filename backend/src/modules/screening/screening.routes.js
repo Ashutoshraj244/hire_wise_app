@@ -1,3 +1,4 @@
+const { jobAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const { requireAuth } = require('../../middleware/auth');
 const { asyncHandler } = require('../../middleware/errorHandler');
@@ -12,6 +13,7 @@ const router = express.Router();
 router.post(
   '/',
   requireAuth,
+  jobAccess,
   asyncHandler(async (req, res) => {
     const { jobId } = req.body;
     if (!jobId) return res.status(400).json({ message: 'jobId required' });
@@ -29,6 +31,7 @@ router.post(
 router.post(
   '/:sessionId/run',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { jdText } = req.body;
     if (!jdText) return res.status(400).json({ message: 'jdText required' });
@@ -174,6 +177,7 @@ router.get(
 router.get(
   '/:sessionId',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const session = await ScreeningSession.findById(req.params.sessionId)
       .populate('jobId', 'title company description');
@@ -186,6 +190,7 @@ router.get(
 router.patch(
   '/:sessionId/weights',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { weights } = req.body;
     if (!weights) return res.status(400).json({ message: 'Weights required' });
@@ -204,6 +209,7 @@ router.patch(
 router.delete(
   '/:sessionId',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const session = await ScreeningSession.findOneAndDelete({
       _id: req.params.sessionId,

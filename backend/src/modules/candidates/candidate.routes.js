@@ -1,3 +1,4 @@
+const { candidateAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const { requireAuth } = require('../../middleware/auth');
 const { asyncHandler } = require('../../middleware/errorHandler');
@@ -9,6 +10,7 @@ const router = express.Router();
 router.get(
   '/session/:sessionId',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { page = 1, limit = 20, search, filter, sortBy = 'score', order = 'desc', minScore } = req.query;
 
@@ -52,6 +54,7 @@ router.get(
 router.get(
   '/session/:sessionId/export',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const candidates = await Candidate.find({ sessionId: req.params.sessionId })
       .sort('-score')
@@ -88,6 +91,7 @@ router.get(
 router.get(
   '/:id',
   requireAuth,
+  candidateAccess,
   asyncHandler(async (req, res) => {
     const candidate = await Candidate.findById(req.params.id);
     if (!candidate) return res.status(404).json({ message: 'Candidate not found' });
@@ -99,6 +103,7 @@ router.get(
 router.patch(
   '/:id/shortlist',
   requireAuth,
+  candidateAccess,
   asyncHandler(async (req, res) => {
     const candidate = await Candidate.findById(req.params.id);
     if (!candidate) return res.status(404).json({ message: 'Candidate not found' });
@@ -116,6 +121,7 @@ router.patch(
 router.patch(
   '/:id/status',
   requireAuth,
+  candidateAccess,
   asyncHandler(async (req, res) => {
     const { status } = req.body;
     const allowed = ['reviewing', 'shortlisted', 'rejected'];
@@ -135,6 +141,7 @@ router.patch(
 router.patch(
   '/:id/notes',
   requireAuth,
+  candidateAccess,
   asyncHandler(async (req, res) => {
     const { notes } = req.body;
     const candidate = await Candidate.findByIdAndUpdate(
@@ -151,6 +158,7 @@ router.patch(
 router.post(
   '/',
   requireAuth,
+  sessionAccess,
   asyncHandler(async (req, res) => {
     const { sessionId, resumeId, name, email, phone, skills, experience, education, college, recentCompany, recentRole, score } = req.body;
     if (!sessionId || !name || score === undefined) {
