@@ -29,7 +29,7 @@ function App() {
             element={<ProtectedRoute><Upload /></ProtectedRoute>}
           />
           <Route
-            path="/results"
+            path="/results/:sessionId?"
             element={<ProtectedRoute><Results /></ProtectedRoute>}
           />
           <Route

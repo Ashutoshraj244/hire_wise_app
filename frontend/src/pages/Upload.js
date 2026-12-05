@@ -3,12 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { Upload, X, FileText, AlertCircle, CheckCircle2, ChevronRight, Loader2 } from 'lucide-react';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Button, Card } from '../components/ui';
-import { scoreResume, parseResumeName, parseResumeEmail, parseResumePhone, parseExperience, parseProjects } from '../lib/scorer';
 import { DEMO_JD } from '../data/seed';
 import { useAuth } from '../lib/auth';
 import api from '../lib/api';
 
-const ACCEPTED = ['.pdf', '.doc', '.docx'];
+const ACCEPTED = ['.pdf', '.docx'];
 const MAX_SIZE_MB = 5;
 
 function FileRow({ file, status, onRemove }) {
@@ -206,58 +205,17 @@ export default function UploadPage() {
         },
       });
 
+      if (!uploadRes.uploaded) throw new Error(uploadRes.results.map(r=>r.error).join('; '));
       setProcessingStep(3); // "Scoring against job description"
       setProcessingStep(4); // "Ranking candidates"
 
       const runRes = await api.post(`/screening/${sessionId}/run`, { jdText });
       setProcessingStep(5);
 
-      const normalizedCandidates = (runRes.candidates || []).map((c) => ({
-        id: c._id || c.id,
-        name: c.name,
-        email: c.email || '—',
-        phone: c.phone || '—',
-        experience: c.experience,
-        education: c.education,
-        skills: c.skills || [],
-        matchedSkills: c.matchedSkills || [],
-        missingSkills: c.missingSkills || [],
-        score: c.score,
-        scoreBreakdown: c.scoreBreakdown,
-        shortlisted: c.shortlisted,
-        status: c.status,
-        notes: c.notes || '',
-        resumeText: '',
-      }));
-
-      const newSessionFromServer = {
-        _id: sessionId,
-        jobId: {
-          title: jdText.split('\n')[0].split('—')[0].trim().slice(0, 40) || 'Screened Frontend Engineer',
-          company: 'Acme Corp',
-        },
-        resumeCount: normalizedCandidates.length,
-        shortlistedCount: normalizedCandidates.filter((c) => c.shortlisted).length,
-        createdAt: new Date().toISOString(),
-        status: 'completed',
-        topScore: normalizedCandidates[0]?.score || 0,
-        topCandidate: normalizedCandidates[0]?.name || '—',
-      };
-
-      // Populate Client-Side SWR Cache immediately so candidates render instantly
-      sessionStorage.setItem(`hw_cache_candidates_${sessionId}`, JSON.stringify(normalizedCandidates));
-
-      addNewSession(newSessionFromServer);
-
-      sessionStorage.setItem('hw_results', JSON.stringify({
-        candidates: normalizedCandidates,
-        jd: jdText,
-        sessionId,
-      }));
-
+      addNewSession({ ...runRes.session, jobId:job });
       setProcessing(false);
       setProcessResult({
-        parsed: uploadRes.uploaded || normalizedCandidates.length,
+        parsed: uploadRes.uploaded,
         failed: uploadRes.failed || 0,
       });
     } catch (err) {
@@ -313,7 +271,7 @@ export default function UploadPage() {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.doc,.docx"
+                accept=".pdf,.docx"
                 style={{ display: 'none' }}
                 onChange={handleFileInput}
               />
@@ -364,7 +322,7 @@ export default function UploadPage() {
                 <input
                   ref={jdFileInputRef}
                   type="file"
-                  accept=".pdf,.doc,.docx"
+                  accept=".pdf,.docx"
                   style={{ display: 'none' }}
                   onChange={handleJdFileInput}
                 />

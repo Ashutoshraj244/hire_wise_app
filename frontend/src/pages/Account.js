@@ -86,7 +86,7 @@ export default function Account() {
     <AppShell>
       <PageHeader 
         title="Account & Settings" 
-        subtitle="Manage recruiter details, workspace customization, and screening scoring ratios." 
+        subtitle="Manage recruiter details, and workspace customization." 
       />
 
       <div style={{ padding: 24, maxWidth: 900, margin: '0 auto', position: 'relative' }} className="fade-in">

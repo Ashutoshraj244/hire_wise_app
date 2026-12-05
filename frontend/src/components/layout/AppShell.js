@@ -1,3 +1,4 @@
+import Modal from '../ui/Modal';
 import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
@@ -148,13 +149,11 @@ export default function AppShell({ children }) {
       };
 
       // 3. Register in SWR local storage cache + global state
-      const currentSessions = [newSessionRecord, ...sessions];
-      sessionStorage.setItem('hw_cache_sessions', JSON.stringify(currentSessions));
       addNewSession(newSessionRecord);
       
       setNewJobTitle('');
       setShowAddModal(false);
-      navigate('/results');
+      navigate('/results/' + sessionId);
     } catch (err) {
       console.error(err);
       alert('Failed to initialize screening session on server.');
@@ -319,7 +318,7 @@ export default function AppShell({ children }) {
                       }}
                       onClick={() => {
                         changeActiveSession(sId);
-                        navigate('/results');
+                        navigate('/results/' + sId);
                       }}
                       onMouseEnter={(e) => {
                         if (!isActive) e.currentTarget.style.background = 'var(--bg-subtle)';
@@ -500,6 +499,7 @@ export default function AppShell({ children }) {
 
       {/* Add Pipeline Modal */}
       {showAddModal && (
+        <Modal label="New pipeline" onDismiss={()=>!creating && setShowAddModal(false)}>
         <div
           style={{
             position: 'fixed',
@@ -592,6 +592,7 @@ export default function AppShell({ children }) {
             </form>
           </div>
         </div>
+        </Modal>
       )}
     </div>
   );

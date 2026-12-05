@@ -1,10 +1,10 @@
+import { loadCandidates } from '../lib/candidates';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { Upload, Users, Star, Clock, ChevronRight, TrendingUp, AlertTriangle } from 'lucide-react';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Card, Badge, ScoreBadge, Button } from '../components/ui';
-import { SEED_SESSIONS, SEED_CANDIDATES } from '../data/seed';
 import { useAuth } from '../lib/auth';
 import api from '../lib/api';
 
@@ -43,75 +43,30 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const { user, changeActiveSession } = useAuth();
   
-  const [sessions, setSessions] = useState(() => {
-    try {
-      const cached = sessionStorage.getItem('hw_cache_sessions');
-      return cached ? JSON.parse(cached) : [];
-    } catch (_) {}
-    return [];
-  });
-  
-  const [candidates, setCandidates] = useState(() => {
-    try {
-      const cachedSessions = sessionStorage.getItem('hw_cache_sessions');
-      if (cachedSessions) {
-        const parsed = JSON.parse(cachedSessions);
-        if (parsed.length > 0) {
-          const cachedCands = sessionStorage.getItem(`hw_cache_candidates_${parsed[0]._id || parsed[0].id}`);
-          return cachedCands ? JSON.parse(cachedCands) : [];
-        }
-      }
-    } catch (_) {}
-    return [];
-  });
-
+  const [sessions,setSessions] = useState([]);
+  const [candidates,setCandidates] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     async function fetchServerData() {
       // Show loader only if we have NO cached sessions at all
-      const hasCache = sessionStorage.getItem('hw_cache_sessions');
-      if (!hasCache) {
-        setLoading(true);
-      }
+      setLoading(true);
       setError('');
       try {
         const fetchedSessions = await api.get('/screening');
         setSessions(fetchedSessions);
-        sessionStorage.setItem('hw_cache_sessions', JSON.stringify(fetchedSessions));
         
         if (fetchedSessions.length > 0) {
           const latestSession = fetchedSessions[0];
           const sId = latestSession._id || latestSession.id;
-          const res = await api.get(`/candidates/session/${sId}`);
-          if (res?.candidates) {
-            const normalized = res.candidates.map((c) => ({
-              id: c._id || c.id,
-              name: c.name,
-              email: c.email || '—',
-              phone: c.phone || '—',
-              experience: c.experience,
-              education: c.education,
-              skills: c.skills || [],
-              matchedSkills: c.matchedSkills || [],
-              missingSkills: c.missingSkills || [],
-              score: c.score,
-              scoreBreakdown: c.scoreBreakdown,
-              shortlisted: c.shortlisted,
-              status: c.status,
-              notes: c.notes || '',
-              resumeText: '',
-            }));
-            setCandidates(normalized);
-            sessionStorage.setItem(`hw_cache_candidates_${sId}`, JSON.stringify(normalized));
-          }
+          setCandidates(await loadCandidates(sId));
         } else {
           setCandidates([]);
         }
       } catch (err) {
         console.error(err);
-        if (!hasCache) {
+        {
           setError('Could not connect to live backend API. Verify backend server is running and MONGO_URI is set.');
         }
       } finally {
@@ -243,7 +198,7 @@ export default function Dashboard() {
                   <button
                     onClick={() => {
                       if (lastSession) changeActiveSession(lastSession._id || lastSession.id);
-                      navigate('/results');
+                      navigate('/results/' + lastSession._id);
                     }}
                     style={{
                       fontSize: 11,
@@ -334,7 +289,7 @@ export default function Dashboard() {
                       onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                       onClick={() => {
                         changeActiveSession(session._id || session.id);
-                        navigate('/results');
+                        navigate('/results/' + session._id);
                       }}
                     >
                       <td style={{ padding: '10px 12px', fontSize: 13, fontWeight: 500 }}>
