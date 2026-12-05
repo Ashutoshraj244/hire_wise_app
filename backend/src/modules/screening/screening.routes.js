@@ -1,3 +1,8 @@
+const { randomUUID, createHash } = require('node:crypto');
+const Job = require('../jobs/job.model');
+const { fail } = require('../../middleware/resources');
+const { mutateSession, summarize } = require('../../lib/session-store');
+const { VERSION } = require('../../lib/scorer');
 const { jobAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const { requireAuth } = require('../../middleware/auth');
@@ -18,11 +23,12 @@ router.post(
     const { jobId } = req.body;
     if (!jobId) return res.status(400).json({ message: 'jobId required' });
 
-    const session = await ScreeningSession.create({
-      jobId,
-      createdBy: req.user.id,
+    const session = await Job.db.transaction(async tx => {
+      const owned = await Job.updateOne({_id:jobId,createdBy:req.user.id},{$inc:{__v:1}}).session(tx);
+      if (!owned.matchedCount) fail(404,'Job unavailable');
+      const session = new ScreeningSession({jobId,createdBy:req.user.id});
+      return session.save({session:tx});
     });
-
     res.status(201).json(session);
   })
 );
@@ -33,131 +39,55 @@ router.post(
   requireAuth,
   sessionAccess,
   asyncHandler(async (req, res) => {
-    const { jdText } = req.body;
-    if (!jdText) return res.status(400).json({ message: 'jdText required' });
-
-    const session = await ScreeningSession.findById(req.params.sessionId);
-    if (!session) return res.status(404).json({ message: 'Session not found' });
-
-    session.status = 'processing';
-    await session.save();
-
-    // Find all resumes and existing candidates in this session
-    const resumes = await Resume.find({ sessionId: session._id });
-    const existingCandidates = await Candidate.find({ sessionId: session._id });
-
-    const candidateDocs = [];
-
-    // Create a map of resumeId -> Resume for quick lookup
-    const resumeMap = new Map();
-    resumes.forEach(r => resumeMap.set(r._id.toString(), r));
-
-    // Track which resumes already have candidates bound to them
-    const resumeIdsWithCandidates = new Set(
-      existingCandidates.filter(c => c.resumeId).map(c => c.resumeId.toString())
-    );
-
-    // 1. Process all existing candidates in this session
-    for (const candidate of existingCandidates) {
-      let result;
-      if (candidate.resumeId && resumeMap.has(candidate.resumeId.toString())) {
-        // Candidate has a parsed resume text, score using the resume's raw text
-        const resume = resumeMap.get(candidate.resumeId.toString());
-        result = scoreWithText(resume.parsed, resume.rawText || '', jdText, session.weights);
-        
-        candidate.score = result.total;
-        candidate.scoreBreakdown = result.breakdown;
-        candidate.matchedSkills = result.matchedSkills;
-        candidate.missingSkills = result.missingSkills;
-        candidate.shortlisted = result.total >= 75;
-
-        // Synchronize parsed metadata fields
-        candidate.college = resume.parsed?.college || candidate.college;
-        candidate.recentCompany = resume.parsed?.recentCompany || candidate.recentCompany;
-        candidate.recentRole = resume.parsed?.recentRole || candidate.recentRole;
-      } else {
-        // Candidate was manually added without a resume, score using profile details
-        const pseudoResumeText = `
-          ${candidate.name}
-          Skills: ${(candidate.skills || []).join(', ')}
-          Experience: ${candidate.experience || 0} years
-          Education: ${candidate.education || ''}
-          College: ${candidate.college || ''}
-          Company: ${candidate.recentCompany || ''}
-          Role: ${candidate.recentRole || ''}
-        `;
-        const parsedMock = {
-          name: candidate.name,
-          email: candidate.email,
-          phone: candidate.phone,
-          skills: candidate.skills,
-          experience: candidate.experience,
-          education: candidate.education,
-          college: candidate.college,
-          recentCompany: candidate.recentCompany,
-          recentRole: candidate.recentRole
-        };
-        result = scoreWithText(parsedMock, pseudoResumeText, jdText, session.weights);
-        
-        candidate.score = result.total;
-        candidate.scoreBreakdown = result.breakdown;
-        candidate.matchedSkills = result.matchedSkills;
-        candidate.missingSkills = result.missingSkills;
-        candidate.shortlisted = result.total >= 75;
-      }
-
-      // Maintain user statuses (such as manual overrides or rejects) where appropriate
-      if (candidate.status !== 'rejected') {
-        candidate.status = candidate.shortlisted ? 'shortlisted' : 'reviewing';
-      }
-
-      await candidate.save();
-      candidateDocs.push(candidate);
+    const owner = req.user.id, id = req.screening._id;
+    const runToken = randomUUID();
+    const claimed = await ScreeningSession.findOneAndUpdate({
+      _id: id, createdBy: owner, $or: [
+        { status: { $ne: 'processing' } }, { leaseUntil: { $lte: new Date() } }, { leaseUntil: null }
+      ]
+    }, { $set: { status: 'processing', runToken, leaseUntil: new Date(Date.now() + 120000) } });
+    if (!claimed) fail(409, 'Screening is already running');
+    try {
+      const result = await mutateSession(id, owner, async (session, tx) => {
+        const job = await Job.findOne({ _id: session.jobId, createdBy: owner }).session(tx);
+        if (!job) fail(409, 'Job unavailable');
+        const weights = session.weights.toObject ? session.weights.toObject() : session.weights;
+        const rubricVersion = createHash('sha256').update(JSON.stringify([VERSION,job.description,weights])).digest('hex');
+        const resumes = await Resume.find({ sessionId: id, expiresAt: null }).session(tx);
+        const rows = await Candidate.find({ sessionId: id }).session(tx);
+        const linked = new Map(rows.filter(c => c.resumeId).map(c => [String(c.resumeId),c]));
+        const texts = new Map();
+        for (const resume of resumes) {
+          let row = linked.get(String(resume._id));
+          if (!row) {
+            row = new Candidate({ ...resume.parsed.toObject(), name: resume.parsed.name || resume.fileName,
+              sessionId: id, resumeId: resume._id, status: 'reviewing' });
+            rows.push(row);
+          }
+          texts.set(String(row._id), resume.rawText);
+        }
+        for (const row of rows) {
+          const profile = [(row.skills || []).join(', '), row.experience && row.experience + ' years experience', row.education].filter(Boolean).join('\n');
+          const score = scoreWithText(row, texts.get(String(row._id)) || profile, job.description, weights);
+          Object.assign(row, { score: score.total, scoreBreakdown: score.breakdown, matchedSkills: score.matchedSkills,
+            missingSkills: score.missingSkills, criteria: score.criteria, scorerVersion: VERSION, rubricVersion,
+            recommendation: !score.applicable ? 'insufficient criteria' : score.total >= 75 ? 'strong match' : 'review evidence',
+            shortlisted: row.status === 'shortlisted' });
+        }
+        rows.sort((a,b) => b.score - a.score || String(a._id).localeCompare(String(b._id)));
+        for (const [index,row] of rows.entries()) {
+          row.rank = index+1;
+          await row.save({ session: tx });
+        }
+        Object.assign(session,{ status:'completed', runToken: undefined, leaseUntil: undefined, scorerVersion: VERSION, rubricVersion });
+        await summarize(session,tx);
+        return { session, candidates: rows };
+      }, { runToken });
+      res.json(result);
+    } catch (err) {
+      await ScreeningSession.updateOne({ _id:id, runToken }, { $set:{status:'failed'}, $unset:{runToken:1,leaseUntil:1} });
+      throw err;
     }
-
-    // 2. Process newly uploaded resumes that do not have candidate records yet (e.g. bulk initial upload)
-    for (const resume of resumes) {
-      if (!resumeIdsWithCandidates.has(resume._id.toString())) {
-        const result = scoreWithText(resume.parsed, resume.rawText || '', jdText, session.weights);
-        const newCand = await Candidate.create({
-          sessionId: session._id,
-          resumeId: resume._id,
-          name: resume.parsed?.name || resume.fileName,
-          email: resume.parsed?.email,
-          phone: resume.parsed?.phone,
-          skills: resume.parsed?.skills || [],
-          experience: resume.parsed?.experience || 0,
-          education: resume.parsed?.education || '',
-          college: resume.parsed?.college || '',
-          recentCompany: resume.parsed?.recentCompany || '',
-          recentRole: resume.parsed?.recentRole || '',
-          score: result.total,
-          scoreBreakdown: result.breakdown,
-          matchedSkills: result.matchedSkills,
-          missingSkills: result.missingSkills,
-          shortlisted: result.total >= 75,
-          status: result.total >= 75 ? 'shortlisted' : 'reviewing',
-        });
-        candidateDocs.push(newCand);
-      }
-    }
-
-    // Sort and assign ranks
-    candidateDocs.sort((a, b) => b.score - a.score);
-    for (let i = 0; i < candidateDocs.length; i++) {
-      candidateDocs[i].rank = i + 1;
-      await candidateDocs[i].save();
-    }
-
-    const top = candidateDocs[0];
-    session.status = 'completed';
-    session.resumeCount = candidateDocs.length;
-    session.shortlistedCount = candidateDocs.filter((c) => c.shortlisted).length;
-    session.topScore = top?.score || 0;
-    session.topCandidate = top?.name || '—';
-    await session.save();
-
-    res.json({ session, candidates: candidateDocs });
   })
 );
 
@@ -193,7 +123,9 @@ router.patch(
   sessionAccess,
   asyncHandler(async (req, res) => {
     const { weights } = req.body;
-    if (!weights) return res.status(400).json({ message: 'Weights required' });
+    const keys = ['skills','education','experience','keyword'];
+    if (!weights || Object.keys(weights).length !== 4 || !keys.every(k => Number.isInteger(weights[k]) && weights[k] >= 0 && weights[k] <= 100)
+      || keys.reduce((sum,k) => sum + weights[k],0) !== 100) fail(400, 'Four integer weights must total 100');
     
     const session = await ScreeningSession.findOneAndUpdate(
       { _id: req.params.sessionId, createdBy: req.user.id },
@@ -211,16 +143,11 @@ router.delete(
   requireAuth,
   sessionAccess,
   asyncHandler(async (req, res) => {
-    const session = await ScreeningSession.findOneAndDelete({
-      _id: req.params.sessionId,
-      createdBy: req.user.id,
+    await mutateSession(req.params.sessionId, req.user.id, async (session, tx) => {
+      await Candidate.deleteMany({sessionId:session._id}).session(tx);
+      await Resume.deleteMany({sessionId:session._id}).session(tx);
+      await session.deleteOne({ session:tx });
     });
-    if (!session) return res.status(404).json({ message: 'Session not found' });
-
-    // Cascade delete candidates and resumes for this session
-    await Candidate.deleteMany({ sessionId: req.params.sessionId });
-    await Resume.deleteMany({ sessionId: req.params.sessionId });
-
     res.json({ message: 'Session deleted' });
   })
 );

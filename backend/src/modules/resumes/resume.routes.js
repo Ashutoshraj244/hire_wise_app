@@ -1,136 +1,63 @@
-const { resumeAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const multer = require('multer');
+const { createHash } = require('node:crypto');
 const { requireAuth } = require('../../middleware/auth');
 const { asyncHandler } = require('../../middleware/errorHandler');
+const { fail, sessionAccess, resumeAccess } = require('../../middleware/resources');
+const { mutateSession } = require('../../lib/session-store');
+const Candidate = require('../candidates/candidate.model');
 const Resume = require('./resume.model');
 const { extractText, parseResume } = require('./resume.parser');
-
 const router = express.Router();
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter(_, file, cb) {
-    const allowed = [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ];
-    cb(null, allowed.includes(file.mimetype));
-  },
-});
-
-// POST /upload — parse and store resumes for a session
-router.post(
-  '/upload',
-  requireAuth,
-  upload.array('resumes', 20),
-  sessionAccess,
-  asyncHandler(async (req, res) => {
-    const { sessionId } = req.body;
-    if (!sessionId) return res.status(400).json({ message: 'sessionId required' });
-    if (!req.files?.length) return res.status(400).json({ message: 'No files uploaded' });
-
-    const results = [];
-
-    for (const file of req.files) {
-      try {
-        const text = await extractText(file.buffer, file.originalname);
-        const parsed = parseResume(text);
-        const resume = await Resume.create({
-          sessionId,
-          uploadedBy: req.user.id,
-          fileName: file.originalname,
-          mimeType: file.mimetype,
-          rawText: text,
-          parsed,
-        });
-        results.push({ id: resume._id, fileName: file.originalname, parsed, ok: true });
-      } catch (err) {
-        results.push({ fileName: file.originalname, ok: false, error: err.message });
-      }
-    }
-
-    res.json({
-      uploaded: results.filter((r) => r.ok).length,
-      failed: results.filter((r) => !r.ok).length,
-      results,
-    });
-  })
-);
-
-// POST /parse-and-upload — parse, store a single resume, and return parsed info for autofilling
-router.post(
-  '/parse-and-upload',
-  requireAuth,
-  upload.single('file'),
-  sessionAccess,
-  asyncHandler(async (req, res) => {
-    const { sessionId } = req.body;
-    if (!sessionId) return res.status(400).json({ message: 'sessionId required' });
-    if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-
+const upload = multer({ limits: { files: 20, fileSize: 5*1024*1024, fields: 1, fieldSize: 128, parts: 22 } });
+let active = 0;
+function capacity(req,res,next) {
+  if (active >= 2) return res.status(429).json({ message: 'Upload capacity reached' });
+  active++;
+  res.once('close', () => active--);
+  next();
+}
+async function ingest(file, req, staged) {
+  const text = await extractText(file.buffer,file.originalname);
+  const digest = createHash('sha256').update(file.buffer).digest('hex');
+  const parsed = parseResume(text);
+  return mutateSession(req.screening._id,req.user.id,async (session,tx) => {
+    let resume = await Resume.findOne({sessionId:session._id,digest}).session(tx);
+    if (!resume) resume = new Resume({ sessionId:session._id, digest, uploadedBy:req.user.id, parsed,
+      fileName:file.originalname, mimeType:file.mimetype, rawText:text, expiresAt: staged ? new Date(Date.now()+3600000) : undefined });
+    if (!staged) resume.expiresAt = undefined;
+    await resume.save({session:tx});
+    return resume;
+  });
+}
+router.post('/upload',requireAuth,capacity,upload.array('resumes',20),sessionAccess,asyncHandler(async(req,res)=>{
+  if (!req.files.length) fail(400,'Select at least one document');
+  const results = [];
+  for (const file of req.files) {
     try {
-      const text = await extractText(req.file.buffer, req.file.originalname);
-      const parsed = parseResume(text);
-      const resume = await Resume.create({
-        sessionId,
-        uploadedBy: req.user.id,
-        fileName: req.file.originalname,
-        mimeType: req.file.mimetype,
-        rawText: text,
-        parsed,
-      });
-
-      res.json({
-        success: true,
-        resumeId: resume._id,
-        parsed: {
-          name: parsed.name || '',
-          email: parsed.email || '',
-          phone: parsed.phone || '',
-          skills: parsed.skills || [],
-          experience: parsed.experience || 0,
-          education: parsed.education || '',
-          college: parsed.college || '',
-          recentCompany: parsed.recentCompany || '',
-          recentRole: parsed.recentRole || '',
-          summary: parsed.summary || ''
-        }
-      });
+      const doc = await ingest(file,req,false);
+      results.push({ id:doc._id, fileName:file.originalname, ok:true });
     } catch (err) {
-      res.status(500).json({ message: 'Failed to parse resume', error: err.message });
+      if (err.name !== 'DocumentError') throw err;
+      results.push({ fileName:file.originalname, ok:false, error:err.message });
     }
-  })
-);
-
-// GET /session/:sessionId — list resumes (no rawText)
-router.get(
-  '/session/:sessionId',
-  requireAuth,
-  sessionAccess,
-  asyncHandler(async (req, res) => {
-    const resumes = await Resume.find({ sessionId: req.params.sessionId })
-      .select('-rawText')
-      .lean();
-    res.json(resumes);
-  })
-);
-
-// DELETE /:id — remove a resume before screening runs
-router.delete(
-  '/:id',
-  requireAuth,
-  resumeAccess,
-  asyncHandler(async (req, res) => {
-    const resume = await Resume.findOneAndDelete({
-      _id: req.params.id,
-      uploadedBy: req.user.id,
-    });
-    if (!resume) return res.status(404).json({ message: 'Resume not found' });
-    res.json({ message: 'Deleted', id: req.params.id });
-  })
-);
-
+  }
+  const uploaded = results.filter(r=>r.ok).length;
+  res.json({uploaded,failed:results.length-uploaded,results});
+}));
+router.post('/parse-and-upload',requireAuth,capacity,upload.single('file'),sessionAccess,asyncHandler(async(req,res)=>{
+  if (!req.file) fail(400,'Select a document');
+  const resume = await ingest(req.file,req,true);
+  res.json({success:true,resumeId:resume._id,parsed:resume.parsed});
+}));
+router.get('/session/:sessionId',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
+  res.json(await Resume.find({sessionId:req.screening._id}).select('-rawText -digest').lean());
+}));
+router.delete('/:id',requireAuth,resumeAccess,asyncHandler(async(req,res)=>{
+  await mutateSession(req.screening._id,req.user.id,async(session,tx)=>{
+    if (await Candidate.exists({resumeId:req.params.id}).session(tx)) fail(409,'Resume belongs to a reviewed candidate');
+    await Resume.deleteOne({_id:req.params.id,sessionId:session._id}).session(tx);
+  });
+  res.json({message:'Deleted'});
+}));
 module.exports = router;

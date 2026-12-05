@@ -18,6 +18,10 @@ const candidateSchema = new mongoose.Schema(
     recentRole: String,
     summary: String,
     score: { type: Number, required: true },
+    criteria: [mongoose.Schema.Types.Mixed],
+    recommendation: String,
+    rubricVersion: String,
+    scorerVersion: String,
     scoreBreakdown: {
       skills: Number,
       experience: Number,
@@ -39,4 +43,5 @@ const candidateSchema = new mongoose.Schema(
 candidateSchema.index({ sessionId: 1, score: -1 });
 candidateSchema.index({ sessionId: 1, shortlisted: 1 });
 
+candidateSchema.index({ sessionId: 1, resumeId: 1 }, { unique: true, partialFilterExpression: { resumeId: { $type: 'objectId' } } });
 module.exports = mongoose.model('Candidate', candidateSchema);

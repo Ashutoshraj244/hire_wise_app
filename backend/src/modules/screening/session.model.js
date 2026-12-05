@@ -4,6 +4,11 @@ const screeningSessionSchema = new mongoose.Schema(
   {
     jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'Job', required: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    revision: { type: Number, default: 0 },
+    runToken: String,
+    leaseUntil: Date,
+    rubricVersion: String,
+    scorerVersion: String,
     status: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], default: 'pending' },
     resumeCount: { type: Number, default: 0 },
     shortlistedCount: { type: Number, default: 0 },
