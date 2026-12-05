@@ -40,7 +40,7 @@ const candidateSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-candidateSchema.index({ sessionId: 1, score: -1 });
+candidateSchema.index({ sessionId: 1, score: -1, _id: 1 });
 candidateSchema.index({ sessionId: 1, shortlisted: 1 });
 
 candidateSchema.index({ sessionId: 1, resumeId: 1 }, { unique: true, partialFilterExpression: { resumeId: { $type: 'objectId' } } });

@@ -5,7 +5,10 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "test": "node --test test/scoring.test.js",
+    "test:integration": "node --test test/workflow.test.js",
+    "evaluate": "node evaluation/run.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

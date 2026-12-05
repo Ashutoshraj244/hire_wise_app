@@ -120,37 +120,12 @@ export default function AppShell({ children }) {
     if (!newJobTitle.trim()) return;
     setCreating(true);
     try {
-      // 1. Create a placeholder job in Atlas
-      const job = await api.post('/jobs', {
-        title: newJobTitle.trim(),
-        company: user?.company || 'Acme Corp',
-        description: `${newJobTitle.trim()} — Job Description\n\nWe are looking for a skilled ${newJobTitle.trim()} to join our team.`,
+      const session = await api.post('/screening/draft', {
+        key:crypto.randomUUID(), title:newJobTitle.trim(), company:user?.company,
+        description:newJobTitle.trim()
       });
-      const jobId = job._id || job.id;
-
-      // 2. Bind a new Screening Session to it
-      const session = await api.post('/screening', { jobId });
-      const sessionId = session._id || session.id;
-
-      const newSessionRecord = {
-        _id: sessionId,
-        jobId: {
-          _id: jobId,
-          title: newJobTitle.trim(),
-          company: user?.company || 'Acme Corp',
-          description: `${newJobTitle.trim()} — Job Description\n\nWe are looking for a skilled ${newJobTitle.trim()} to join our team.`,
-        },
-        resumeCount: 0,
-        shortlistedCount: 0,
-        createdAt: new Date().toISOString(),
-        status: 'completed',
-        topScore: 0,
-        topCandidate: '—',
-      };
-
-      // 3. Register in SWR local storage cache + global state
-      addNewSession(newSessionRecord);
-      
+      const sessionId = session._id;
+      addNewSession(session);
       setNewJobTitle('');
       setShowAddModal(false);
       navigate('/results/' + sessionId);

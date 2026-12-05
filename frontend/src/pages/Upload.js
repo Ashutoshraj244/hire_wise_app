@@ -93,6 +93,7 @@ export default function UploadPage() {
   const [processing, setProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState(0); // 0–4
   const [processResult, setProcessResult] = useState(null);
+  const draft = useRef(null);
   const fileInputRef = useRef();
   const jdFileInputRef = useRef();
   const [parsingJd, setParsingJd] = useState(false);
@@ -181,15 +182,14 @@ export default function UploadPage() {
     try {
       setProcessingStep(1); // "Parsing uploaded files"
 
-      const job = await api.post('/jobs', {
-        title: jdText.split('\n')[0].split('—')[0].trim().slice(0, 40) || 'Screened Frontend Engineer',
-        company: 'Acme Corp',
-        description: jdText,
+      if (!draft.current || draft.current.description !== jdText) {
+        draft.current = {key: crypto.randomUUID(), description:jdText};
+      }
+      const session = await api.post('/screening/draft', {
+        ...draft.current, title:jdText.trim().split('\n')[0].slice(0,100)
       });
-      const jobId = job._id || job.id;
-
-      const session = await api.post('/screening', { jobId });
-      const sessionId = session._id || session.id;
+      const sessionId = session._id;
+      const job = session.jobId;
 
       setProcessingStep(2); // "Extracting skills and experience"
 
@@ -205,6 +205,7 @@ export default function UploadPage() {
         },
       });
 
+      setFileErrors(Object.fromEntries(uploadRes.results.filter(r => !r.ok).map(r => [r.fileName,r.error])));
       if (!uploadRes.uploaded) throw new Error(uploadRes.results.map(r=>r.error).join('; '));
       setProcessingStep(3); // "Scoring against job description"
       setProcessingStep(4); // "Ranking candidates"
@@ -212,6 +213,7 @@ export default function UploadPage() {
       const runRes = await api.post(`/screening/${sessionId}/run`, { jdText });
       setProcessingStep(5);
 
+      draft.current = null;
       addNewSession({ ...runRes.session, jobId:job });
       setProcessing(false);
       setProcessResult({
@@ -392,7 +394,7 @@ export default function UploadPage() {
                   </p>
                   {processResult.failed > 0 && (
                     <p style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed (binary PDF — use text-based PDF)
+                      {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed
                     </p>
                   )}
                   {processResult.parsed === 0 && (

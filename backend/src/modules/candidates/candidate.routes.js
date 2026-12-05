@@ -35,7 +35,7 @@ router.get(
         (filter && !['all','shortlisted','reviewing','rejected'].includes(filter))) fail(400,'Invalid list parameters');
     if (search) {
       if (typeof search !== 'string' || search.length > 100) fail(400,'Invalid search');
-      const literal = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const literal = RegExp.escape(search);
       query.$or = ['name','email','skills'].map(key => ({ [key]: { $regex:literal, $options:'i' } }));
     }
     const sortDir = order === 'asc' ? 1 : -1;
@@ -83,7 +83,7 @@ router.get(
     ]);
 
     const csv = [header, ...rows]
-      .map((r) => r.map((cell) => `"${(/^[=+@\-\t\r]/.test(String(cell).trimStart()) ? "'" + cell : String(cell)).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((cell) => `"${(/^(?:\s*[=+@-]|[\t\r])/.test(String(cell)) ? "'" + cell : String(cell)).replace(/"/g, '""')}"`).join(','))
       .join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
@@ -145,7 +145,13 @@ router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
       if (!resume) fail(404,'Resume unavailable');
       data.resumeId = resumeId;
     }
-    const row = new Candidate({...data,sessionId:parent._id});
+    const job = await require('../jobs/job.model').findOne({_id:parent.jobId,createdBy:req.user.id}).session(tx);
+    if (!job) fail(404,'Job unavailable');
+    const resume = data.resumeId && await Resume.findById(data.resumeId).session(tx);
+    const text = resume?.rawText || [data.skills.join(', '),data.experience+' years experience',data.education].filter(Boolean).join('\n');
+    const result = require('../../lib/scorer').scoreWithText(data,text,job.description,parent.weights);
+    const row = new Candidate({...data,sessionId:parent._id, score:result.total,scoreBreakdown:result.breakdown,
+      matchedSkills:result.matchedSkills,missingSkills:result.missingSkills,criteria:result.criteria,scorerVersion:result.version});
     await row.save({session:tx});
     await summarize(parent,tx);
     return row;

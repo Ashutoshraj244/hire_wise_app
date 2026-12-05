@@ -21,8 +21,9 @@ function calculateHoverColor(hex) {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     Object.keys(sessionStorage).filter(k=>k.startsWith('hw_cache_') || k==='hw_results').forEach(k=>sessionStorage.removeItem(k));
-    const stored = localStorage.getItem('hw_user');
-    return stored ? JSON.parse(stored) : null;
+    localStorage.removeItem('hw_user');
+    const stored = sessionStorage.getItem('hw_user');
+    try { return stored ? JSON.parse(stored) : null; } catch { sessionStorage.removeItem('hw_user'); return null; }
   });
 
   const [sessions, setSessions] = useState([]);
@@ -74,12 +75,12 @@ export function AuthProvider({ children }) {
   }, [user]);
 
   function login(userData) {
-    localStorage.setItem('hw_user', JSON.stringify(userData));
+    sessionStorage.setItem('hw_user', JSON.stringify(userData));
     setUser(userData);
   }
 
   function logout() {
-    localStorage.removeItem('hw_user');
+    sessionStorage.removeItem('hw_user');
     localStorage.removeItem('hw_active_session_id');
     setUser(null);
     setSessions([]);
@@ -125,7 +126,7 @@ export function AuthProvider({ children }) {
           ...updatedUser,
           token: user?.token
         };
-        localStorage.setItem('hw_user', JSON.stringify(completeUser));
+        sessionStorage.setItem('hw_user', JSON.stringify(completeUser));
         setUser(completeUser);
         return completeUser;
       }

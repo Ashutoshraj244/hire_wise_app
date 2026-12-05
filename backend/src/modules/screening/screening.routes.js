@@ -14,6 +14,21 @@ const { scoreWithText } = require('../../lib/scorer');
 
 const router = express.Router();
 
+// An import retry can reuse the original job and session even if the client lost the response.
+router.post('/draft',requireAuth,asyncHandler(async(req,res)=>{
+  const {key,title,company,description} = req.body;
+  if (typeof key!=='string' || !/^[a-zA-Z0-9-]{16,80}$/.test(key)) fail(400,'Invalid import key');
+  require('../../lib/job-input').validateJob(req.body,true);
+  const filter={createdBy:req.user.id,importKey:key};
+  await Job.db.transaction(async tx=>{
+    if (await ScreeningSession.exists(filter).session(tx)) return;
+    const job = new Job({title,company,description,createdBy:req.user.id});
+    await job.save({session:tx});
+    await new ScreeningSession({...filter,jobId:job._id}).save({session:tx});
+  });
+  res.json(await ScreeningSession.findOne(filter).populate('jobId','title company description'));
+}));
+
 // Create a new screening session
 router.post(
   '/',
@@ -53,7 +68,7 @@ router.post(
         if (!job) fail(409, 'Job unavailable');
         const weights = session.weights.toObject ? session.weights.toObject() : session.weights;
         const rubricVersion = createHash('sha256').update(JSON.stringify([VERSION,job.description,weights])).digest('hex');
-        const resumes = await Resume.find({ sessionId: id, expiresAt: null }).session(tx);
+        const resumes = await Resume.find({ sessionId: id, uploadedBy:owner, expiresAt: null }).session(tx);
         const rows = await Candidate.find({ sessionId: id }).session(tx);
         const linked = new Map(rows.filter(c => c.resumeId).map(c => [String(c.resumeId),c]));
         const texts = new Map();
@@ -79,7 +94,7 @@ router.post(
           row.rank = index+1;
           await row.save({ session: tx });
         }
-        Object.assign(session,{ status:'completed', runToken: undefined, leaseUntil: undefined, scorerVersion: VERSION, rubricVersion });
+        Object.assign(session,{ status:'completed', runToken: undefined, leaseUntil: undefined, publishedRubric: {description:job.description,weights}, scorerVersion: VERSION, rubricVersion });
         await summarize(session,tx);
         return { session, candidates: rows };
       }, { runToken });
@@ -98,7 +113,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const sessions = await ScreeningSession.find({ createdBy: req.user.id })
       .sort('-createdAt')
-      .populate('jobId', 'title company')
+      .populate({path:'jobId',select:'title company', match:{createdBy:req.user.id}})
       .lean();
     res.json(sessions);
   })
@@ -110,7 +125,7 @@ router.get(
   sessionAccess,
   asyncHandler(async (req, res) => {
     const session = await ScreeningSession.findById(req.params.sessionId)
-      .populate('jobId', 'title company description');
+      .populate({path:'jobId',select:'title company description',match:{createdBy:req.user.id}});
     if (!session) return res.status(404).json({ message: 'Session not found' });
     res.json(session);
   })
