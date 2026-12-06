@@ -1,5 +1,5 @@
 import { loadCandidates } from '../lib/candidates';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useParams, Navigate } from 'react-router-dom';
 import {
   Search, Download, SlidersHorizontal, Star,
@@ -47,7 +47,10 @@ export default function Results() {
 function SessionResults({ activeSessionId }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const {refreshSessions} = useAuth();
 
+  const [counts,setCounts] = useState({total:0,sessionTotal:0,shortlistedCount:0});
+  const [revision,setRevision] = useState(0);
   const [candidates, setCandidates] = useState([]);
 
   // Add Candidate Modal States
@@ -55,12 +58,13 @@ function SessionResults({ activeSessionId }) {
   const [candName, setCandName] = useState('');
   const [candEmail, setCandEmail] = useState('');
   const [candPhone, setCandPhone] = useState('');
-  const [candExp, setCandExp] = useState(0);
+  const [candExp, setCandExp] = useState('');
   const [candEdu, setCandEdu] = useState('');
   const [candSkills, setCandSkills] = useState('');
   const [candCollege, setCandCollege] = useState('');
   const [candCompany, setCandCompany] = useState('');
   const [candRole, setCandRole] = useState('');
+  const creationKey = useRef(null);
   const [candSaving, setCandSaving] = useState(false);
   const [attachedResumeId, setAttachedResumeId] = useState(null);
   const [attachedResumeName, setAttachedResumeName] = useState('');
@@ -132,19 +136,9 @@ function SessionResults({ activeSessionId }) {
     e.preventDefault();
     setWeightsSaving(true);
     try {
-      await api.patch(`/screening/${activeSessionId}/weights`, { weights });
-      
-      let currentJd = jdContent;
-      if (!currentJd) {
-        const session = await api.get(`/screening/${activeSessionId}`);
-        currentJd = session.jobId?.description || '';
-      }
-      
-      const runRes = await api.post(`/screening/${activeSessionId}/run`, {
-        jdText: currentJd.trim()
-      });
-
-      setCandidates(runRes.candidates.map(c => ({ ...c, id:c._id })));
+      await api.post(`/screening/${activeSessionId}/run`, {weights});
+      refreshSessions();
+      setRevision(n=>n+1);
 
       setShowWeightsModal(false);
     } catch (err) {
@@ -175,17 +169,15 @@ function SessionResults({ activeSessionId }) {
         setAttachedResumeName(file.name);
 
         const info = res.parsed;
-        if (info.name) setCandName(info.name);
-        if (info.email) setCandEmail(info.email);
-        if (info.phone) setCandPhone(info.phone);
-        if (info.experience) setCandExp(info.experience);
-        if (info.education) setCandEdu(info.education);
-        if (info.college) setCandCollege(info.college);
-        if (info.recentCompany) setCandCompany(info.recentCompany);
-        if (info.recentRole) setCandRole(info.recentRole);
-        if (info.skills && info.skills.length > 0) {
-          setCandSkills(info.skills.join(', '));
-        }
+        setCandName(info.name ?? '');
+        setCandEmail(info.email ?? '');
+        setCandPhone(info.phone ?? '');
+        setCandExp(info.experience ?? '');
+        setCandEdu(info.education ?? '');
+        setCandCollege(info.college ?? '');
+        setCandCompany(info.recentCompany ?? '');
+        setCandRole(info.recentRole ?? '');
+        setCandSkills((info.skills || []).join(', '));
       }
     } catch (err) {
       console.error(err);
@@ -197,11 +189,12 @@ function SessionResults({ activeSessionId }) {
   }
 
   function clearCandidateForm() {
+      creationKey.current = null;
       // Reset
       setCandName('');
       setCandEmail('');
       setCandPhone('');
-      setCandExp(0);
+      setCandExp('');
       setCandEdu('');
       setCandSkills('');
       setCandCollege('');
@@ -225,19 +218,22 @@ function SessionResults({ activeSessionId }) {
         name: candName.trim(),
         email: candEmail.trim() || undefined,
         phone: candPhone.trim() || undefined,
-        skills: candSkills.trim() || undefined,
-        experience: Number(candExp) || 0,
-        education: candEdu.trim() || undefined,
+        skills: candSkills.trim(),
+        experience: candExp === '' ? null : Number(candExp),
+        education: candEdu.trim(),
         college: candCollege.trim() || undefined,
         recentCompany: candCompany.trim() || undefined,
         recentRole: candRole.trim() || undefined,
       };
 
-      await api.post('/candidates', payload);
+      const fingerprint = JSON.stringify(payload);
+      if (creationKey.current?.fingerprint !== fingerprint) creationKey.current = {fingerprint,key:crypto.randomUUID()};
+      await api.post('/candidates', {...payload,clientKey:creationKey.current.key});
+      refreshSessions();
       
-      setCandidates(await loadCandidates(activeSessionId));
       clearCandidateForm();
       setShowAddModal(false);
+      setRevision(n=>n+1);
     } catch (err) {
       console.error(err);
       alert('Failed to manually inject candidate on server.');
@@ -268,22 +264,11 @@ function SessionResults({ activeSessionId }) {
     if (!jdContent.trim()) return;
     setJdSaving(true);
     try {
-      const session = await api.get(`/screening/${activeSessionId}`);
-      const jobId = session.jobId?._id || session.jobId?.id;
-      if (!jobId) throw new Error('No job associated with this session.');
-
-      // 1. PATCH the Job details
-      await api.patch(`/jobs/${jobId}`, {
-        title: jobTitle.trim(),
-        description: jdContent.trim()
+      await api.post(`/screening/${activeSessionId}/run`, {
+        jobChanges:{title:jobTitle.trim(), description:jdContent.trim()}
       });
-
-      // 2. Re-run scoring against the new JD text
-      const runRes = await api.post(`/screening/${activeSessionId}/run`, {
-        jdText: jdContent.trim()
-      });
-
-      setCandidates(runRes.candidates.map(c => ({ ...c, id:c._id })));
+      refreshSessions();
+      setRevision(n=>n+1);
 
       setShowJdModal(false);
     } catch (err) {
@@ -301,12 +286,23 @@ function SessionResults({ activeSessionId }) {
   const [sort, setSort] = useState({ col: 'score', dir: 'desc' });
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState(null);
+  const [detail,setDetail] = useState(null);
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    api.get('/candidates/'+selectedId,{signal:controller.signal})
+      .then(row => { if (!controller.signal.aborted) setDetail(row); })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  },[selectedId]);
   const selected = selectedId ? candidates.find((c) => c.id === selectedId) || null : null;
   const [showFilterBar, setShowFilterBar] = useState(false);
   const [minScore, setMinScore] = useState(0);
 
   const debouncedSearch = useDebounce(search, 200);
 
+  const filters = useMemo(() => ({filter, minScore, sortBy:sort.col, order:sort.dir, search:debouncedSearch.trim()}),
+    [filter,minScore,sort,debouncedSearch]);
   useEffect(() => {
     if (!activeSessionId) {
       setError('No active screening session selected. Go to Dashboard or Screen Resumes page.');
@@ -317,12 +313,17 @@ function SessionResults({ activeSessionId }) {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    loadCandidates(activeSessionId,controller.signal)
-      .then(rows => { if (!controller.signal.aborted) setCandidates(rows); })
+    api.get('/candidates/session/'+activeSessionId,{signal:controller.signal,params:{...filters,page,limit:PAGE_SIZE,view:'table'}})
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setCounts({total:result.total,sessionTotal:result.sessionTotal,shortlistedCount:result.shortlistedCount});
+        setCandidates(result.candidates.map(c=>({...c,id:c._id})));
+        if (page > Math.max(1,result.pages)) setPage(Math.max(1,result.pages));
+      })
       .catch(err => { if (!controller.signal.aborted) setError(err.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [activeSessionId, location.state]);
+  }, [activeSessionId, location.state, filters, page, revision]);
 
   function toggleSort(col) {
     setSort((prev) =>
@@ -333,57 +334,15 @@ function SessionResults({ activeSessionId }) {
     setPage(1);
   }
 
-  const filtered = useMemo(() => {
-    let rows = [...candidates];
-
-    if (debouncedSearch) {
-      const q = debouncedSearch.toLowerCase();
-      rows = rows.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.email?.toLowerCase().includes(q) ||
-          c.skills?.some((s) => s.toLowerCase().includes(q))
-      );
-    }
-
-    if (filter === 'shortlisted') rows = rows.filter((c) => c.shortlisted);
-    else if (filter === 'rejected') rows = rows.filter((c) => c.status === 'rejected');
-    else if (filter === 'reviewing') rows = rows.filter((c) => !c.shortlisted && c.status !== 'rejected');
-
-    if (minScore > 0) {
-      rows = rows.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) >= minScore);
-    }
-
-    rows.sort((a, b) => {
-      let av, bv;
-      if (sort.col === 'score') {
-        av = a.scoreBreakdown?.total ?? a.score ?? 0;
-        bv = b.scoreBreakdown?.total ?? b.score ?? 0;
-      } else if (sort.col === 'name') {
-        av = a.name;
-        bv = b.name;
-      } else if (sort.col === 'experience') {
-        av = a.experience || 0;
-        bv = b.experience || 0;
-      } else {
-        av = a[sort.col] || '';
-        bv = b[sort.col] || '';
-      }
-      if (av < bv) return sort.dir === 'asc' ? -1 : 1;
-      if (av > bv) return sort.dir === 'asc' ? 1 : -1;
-      return 0;
-    });
-
-    return rows;
-  }, [candidates, debouncedSearch, filter, sort, minScore]);
-
-  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
-  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.ceil(counts.total/PAGE_SIZE);
+  const pageRows = candidates;
 
   function toggleShortlist(id) {
     async function patchShortlist() {
       try {
         const res = await api.patch(`/candidates/${id}/status`, { status: candidates.find(c=>c.id===id)?.shortlisted ? "reviewing" : "shortlisted" });
+        refreshSessions();
+        setRevision(n=>n+1);
         setCandidates((prev) => {
           const updated = prev.map((c) => c.id === id ? { ...c, shortlisted: res.shortlisted, status: res.status } : c);
           return updated;
@@ -403,6 +362,8 @@ function SessionResults({ activeSessionId }) {
     async function patchStatus() {
       try {
         const res = await api.patch(`/candidates/${id}/status`, { status: newStatus });
+        refreshSessions();
+        setRevision(n=>n+1);
         setCandidates((prev) => {
           const updated = prev.map((c) => c.id === id ? { ...c, status: res.status, shortlisted: res.shortlisted } : c);
           return updated;
@@ -435,9 +396,10 @@ function SessionResults({ activeSessionId }) {
     setSelectedId(candidate.id);
   }
 
-  function exportCSV() {
-    const rows = buildExportRows();
-    const csv = Papa.unparse(rows, { escapeFormulae: true });
+  async function exportCSV() {
+    const rows = await buildExportRows();
+    if (!rows.length) return;
+    const csv = Papa.unparse(rows, { escapeFormulae: /^(?:\s*[=+@-]|[\t\r])/ });
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -448,7 +410,7 @@ function SessionResults({ activeSessionId }) {
   }
 
   async function exportExcel() {
-    const rows = buildExportRows();
+    const rows = await buildExportRows();
     if (!rows.length) return;
     try {
       const { default: writeExcel } = await import('write-excel-file/browser');
@@ -457,15 +419,18 @@ function SessionResults({ activeSessionId }) {
       await writeExcel(data).toFile('candidates.xlsx');
     } catch (err) { setError('Excel export failed: ' + err.message); }
   }
-  function buildExportRows() {
-    return filtered.map((c, i) => ({
+  async function buildExportRows() {
+    let rows;
+    try { rows = await loadCandidates(activeSessionId,undefined,'table',filters); }
+    catch (err) { setError(err.message); return []; }
+    return rows.map((c, i) => ({
       Rank: c.rank ?? i + 1,
       Name: c.name,
       Email: c.email || '',
       Score: c.scoreBreakdown?.total ?? c.score ?? '',
-      Experience: c.experience ? `${c.experience}y` : '',
+      Experience: c.experience != null ? `${c.experience}y` : '',
       Education: c.education || '',
-      Skills: (c.matchedSkills || c.skills || []).join('; '),
+      Skills: (c.skills || []).join('; '),
       'Missing Skills': (c.missingSkills || []).join('; '),
       Shortlisted: c.shortlisted ? 'Yes' : 'No',
       Status: c.status || 'reviewing',
@@ -473,7 +438,7 @@ function SessionResults({ activeSessionId }) {
     }));
   }
 
-  const shortlistedCount = candidates.filter((c) => c.shortlisted).length;
+  const {shortlistedCount,sessionTotal} = counts;
 
   const COL_HEADER = (label, col, style = {}) => (
     <th
@@ -498,7 +463,7 @@ function SessionResults({ activeSessionId }) {
     <AppShell>
       <PageHeader
         title="Candidates"
-        subtitle={`${candidates.length} total · ${shortlistedCount} shortlisted`}
+        subtitle={`${sessionTotal} total · ${shortlistedCount} shortlisted`}
         actions={
           <>
             {activeSessionId && (
@@ -557,7 +522,7 @@ function SessionResults({ activeSessionId }) {
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 2, background: 'var(--bg-subtle)', padding: 3, borderRadius: 5, border: '1px solid var(--border)' }}>
             {[
-              { key: 'all', label: `All (${candidates.length})` },
+              { key: 'all', label: `All (${sessionTotal})` },
               { key: 'shortlisted', label: `Shortlisted (${shortlistedCount})` },
               { key: 'reviewing', label: 'Reviewing' },
               { key: 'rejected', label: 'Rejected' },
@@ -751,7 +716,7 @@ function SessionResults({ activeSessionId }) {
                         </td>
                         {/* Exp */}
                         <td style={{ padding: '9px 10px', fontSize: 12, color: 'var(--text-2)', fontFamily: 'var(--font-mono)' }}>
-                          {c.experience ? `${c.experience}y` : '—'}
+                          {c.experience != null ? `${c.experience}y` : '—'}
                         </td>
                         {/* Education */}
                         <td style={{ padding: '9px 10px', fontSize: 11, color: 'var(--text-2)', maxWidth: 110 }}>
@@ -878,7 +843,7 @@ function SessionResults({ activeSessionId }) {
               }}
             >
               <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
-                {filtered.length} results · page {page} of {totalPages}
+                {counts.total} results · page {page} of {totalPages}
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button
@@ -896,7 +861,7 @@ function SessionResults({ activeSessionId }) {
                 >
                   ‹ Prev
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                {Array.from({ length: Math.min(totalPages,5) }, (_, i) => Math.max(1,Math.min(page-2,totalPages-4))+i).map((n) => (
                   <button
                     key={n}
                     onClick={() => setPage(n)}
@@ -949,7 +914,7 @@ function SessionResults({ activeSessionId }) {
             onClick={() => setSelectedId(null)}
           />
           <CandidateDrawer
-            candidate={selected}
+            candidate={{...(detail?._id === selectedId ? detail : {}), ...selected}}
             onClose={() => setSelectedId(null)}
             onShortlist={toggleShortlist}
             onReject={rejectCandidate}
@@ -988,7 +953,7 @@ function SessionResults({ activeSessionId }) {
           >
             <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4, color: 'var(--text)' }}>Add New Candidate</h3>
             <p style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 20 }}>
-              Manually insert a candidate profile. Scoring weights are calibrated automatically.
+              Manually insert a candidate profile. Scores use the session’s published rubric.
             </p>
 
             <form onSubmit={handleAddCandidate} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1022,8 +987,7 @@ function SessionResults({ activeSessionId }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setAttachedResumeId(null);
-                        setAttachedResumeName('');
+                        clearCandidateForm();
                       }}
                       style={{
                         background: 'none',

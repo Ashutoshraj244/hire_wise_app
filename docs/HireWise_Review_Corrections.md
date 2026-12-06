@@ -1,5 +1,7 @@
 # HireWise review corrections
 
+The table below records the initial implementation against the original base. The follow-up fixes and current test results are in the [implementation log](HireWise_Implementation_Log.md#follow-up-fixes-and-verification).
+
 The reference revision is `b19798d`. “Partial” identifies a remaining gap within the original finding. Verification references are relative to the repository.
 
 | Finding and status | Original behavior and consequence | Options and chosen implementation | Verification and remaining limits |

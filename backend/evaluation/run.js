@@ -33,6 +33,10 @@ function evaluate(cases,parse,score) {
 }
 for(const split of ['development','evaluation']) {
   const subset=cases.filter(j=>j.split===split);
-  console.log(JSON.stringify({split,baseline:evaluate(subset,baselineParser,baseline.scoreWithText),
-    improved:evaluate(subset,text=>({skills:Object.keys(improved.evidence(text).skills)}),improved.scoreWithText)},null,2));
+  const baselineMetrics = evaluate(subset,baselineParser,baseline.scoreWithText);
+  const metrics = evaluate(subset,text=>({skills:Object.keys(improved.evidence(text).skills)}),improved.scoreWithText);
+  console.log(JSON.stringify({split,baseline:baselineMetrics,improved:metrics},null,2));
+  if (split === 'evaluation' && !(metrics.f1 >= 0.974 && metrics.ndcgAt2 >= 1)) {
+    throw new Error('Synthetic evaluation regression');
+  }
 }

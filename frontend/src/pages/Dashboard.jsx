@@ -1,4 +1,4 @@
-import { loadCandidates } from '../lib/candidates';
+import api from '../lib/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
@@ -6,7 +6,7 @@ import { Upload, Users, Star, Clock, ChevronRight, TrendingUp, AlertTriangle } f
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Card, Badge, ScoreBadge, Button } from '../components/ui';
 import { useAuth } from '../lib/auth';
-import api from '../lib/api';
+
 
 function StatCard({ label, value, sub, icon: Icon, accent }) {
   return (
@@ -41,52 +41,29 @@ function StatCard({ label, value, sub, icon: Icon, accent }) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { user, changeActiveSession } = useAuth();
+  const { user, changeActiveSession, sessions, sessionsError } = useAuth();
   
-  const [sessions,setSessions] = useState([]);
-  const [candidates,setCandidates] = useState([]);
+
+  const [overview,setOverview] = useState({bands:{},top:null});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    async function fetchServerData() {
-      // Show loader only if we have NO cached sessions at all
-      setLoading(true);
-      setError('');
-      try {
-        const fetchedSessions = await api.get('/screening');
-        setSessions(fetchedSessions);
-        
-        if (fetchedSessions.length > 0) {
-          const latestSession = fetchedSessions[0];
-          const sId = latestSession._id || latestSession.id;
-          setCandidates(await loadCandidates(sId));
-        } else {
-          setCandidates([]);
-        }
-      } catch (err) {
-        console.error(err);
-        {
-          setError('Could not connect to live backend API. Verify backend server is running and MONGO_URI is set.');
-        }
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchServerData();
-  }, []);
+    const controller = new AbortController();
+    setError('');
+    setOverview({bands:{},top:null});
+    if (!sessions.length) {setLoading(false); return;}
+    setLoading(true);
+    api.get('/screening/'+sessions[0]._id+'/overview',{signal:controller.signal})
+      .then(data => {if (!controller.signal.aborted) setOverview(data);})
+      .catch(() => {if (!controller.signal.aborted) setError('Could not load the latest screening results.');})
+      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+    return () => controller.abort();
+  }, [sessions]);
 
   const totalResumes = useMemo(() => sessions.reduce((sum, s) => sum + s.resumeCount, 0), [sessions]);
-  const shortlisted = useMemo(() => candidates.filter((c) => c.shortlisted).length, [candidates]);
-  
-  const topCandidate = useMemo(() => {
-    if (!candidates.length) return null;
-    return [...candidates].sort((a, b) => {
-      const aScore = a.scoreBreakdown?.total ?? a.score ?? 0;
-      const bScore = b.scoreBreakdown?.total ?? b.score ?? 0;
-      return bScore - aScore;
-    })[0];
-  }, [candidates]);
+  const shortlisted = sessions[0]?.shortlistedCount || 0;
+  const topCandidate = overview.top;
 
   const lastSession = sessions[0];
 
@@ -108,7 +85,7 @@ export default function Dashboard() {
       />
 
       <div style={{ padding: '20px 24px', animation: 'fadeIn 0.2s ease-out' }}>
-        {error && (
+        {(error || sessionsError) && (
           <div
             style={{
               padding: '10px 14px',
@@ -124,7 +101,7 @@ export default function Dashboard() {
             }}
           >
             <AlertTriangle size={14} />
-            <span>{error}</span>
+            <span>{error || sessionsError}</span>
           </div>
         )}
 
@@ -225,9 +202,10 @@ export default function Dashboard() {
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {[
-                { label: '80–100 (Strong)', count: candidates.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) >= 80).length, color: 'var(--green)' },
-                { label: '65–79 (Good)', count: candidates.filter((c) => { const s = c.scoreBreakdown?.total ?? c.score ?? 0; return s >= 65 && s < 80; }).length, color: 'var(--orange)' },
-                { label: 'Below 65', count: candidates.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) < 65).length, color: 'var(--red)' },
+                { label: '75–100 (Strong)', count: overview.bands.strong || 0, color: 'var(--green)' },
+                { label: '65–74 (Good)', count: overview.bands.good || 0, color: 'var(--orange)' },
+                { label: 'Insufficient criteria', count: overview.bands.unknown || 0, color: 'var(--text-3)' },
+                { label: 'Below 65', count: overview.bands.low || 0, color: 'var(--red)' },
               ].map((row) => (
                 <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{ width: 8, height: 8, borderRadius: '50%', background: row.color, flexShrink: 0 }} />

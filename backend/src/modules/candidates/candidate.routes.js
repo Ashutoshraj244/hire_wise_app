@@ -30,7 +30,7 @@ router.get(
 
     if (!Number.isSafeInteger(Number(page)) || page < 1 || page > 100000 ||
         !Number.isSafeInteger(Number(limit)) || limit < 1 || limit > 100 ||
-        !['name','score','experience','rank'].includes(sortBy) || !['asc','desc'].includes(order) ||
+        !['name','score','experience','rank','education'].includes(sortBy) || !['asc','desc'].includes(order) ||
         (minScore !== undefined && (!Number.isFinite(Number(minScore)) || minScore < 0 || minScore > 100)) ||
         (filter && !['all','shortlisted','reviewing','rejected'].includes(filter))) fail(400,'Invalid list parameters');
     if (search) {
@@ -43,9 +43,13 @@ router.get(
       const parent = await require('../screening/session.model').findOne({_id:req.screening._id,createdBy:req.user.id}).session(tx);
       if (!parent) fail(404,'Session unavailable');
       const total = await Candidate.countDocuments(query).session(tx);
-      const candidates = await Candidate.find(query).sort({ [sortBy]:sortDir, _id:1 })
+      const list = Candidate.find(query);
+      if (req.query.view === 'table') list.select('name email score experience education skills matchedSkills missingSkills shortlisted status notes rank recommendation');
+      if (req.query.view === 'dashboard') list.select('name score experience education shortlisted recommendation');
+      const candidates = await list.sort({ [sortBy]:sortDir, _id:1 })
         .skip((Number(page)-1)*Number(limit)).limit(Number(limit)).session(tx).lean();
-      return {candidates,total,page:Number(page),pages:Math.ceil(total/limit),revision:parent.revision || 0};
+      const sessionTotal = Object.keys(query).length === 1 ? total : await Candidate.countDocuments({sessionId:parent._id}).session(tx);
+      return {candidates,total,sessionTotal,shortlistedCount:parent.shortlistedCount,page:Number(page),pages:Math.ceil(total/limit),revision:parent.revision || 0};
     }, {readConcern:{level:'snapshot'}});
     res.json(pageResult);
   })
@@ -69,7 +73,7 @@ router.get(
       c.name,
       c.email || '',
       c.score,
-      c.experience ? `${c.experience}y` : '',
+      c.experience != null ? `${c.experience}y` : '',
       c.education || '',
       (c.skills || []).join('; '),
       (c.missingSkills || []).join('; '),
@@ -108,7 +112,8 @@ async function updateDecision(req,res) {
     const row = await Candidate.findOneAndUpdate({_id:req.params.id,sessionId:parent._id},
       {status,shortlisted:status==='shortlisted'}, {new:true,session:tx});
     if (!row) fail(404,'Candidate unavailable');
-    await summarize(parent,tx);
+    parent.shortlistedCount = await Candidate.countDocuments({sessionId:parent._id,shortlisted:true}).session(tx);
+    await parent.save({session:tx});
     return row;
   });
   res.json(candidate);
@@ -122,21 +127,34 @@ router.patch('/:id/notes',requireAuth,candidateAccess,asyncHandler(async(req,res
   res.json({notes:row.notes});
 }));
 router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
-  const {name,experience=0,resumeId} = req.body;
+  const {name,experience,resumeId} = req.body;
   if ('score' in req.body) fail(400,'Scores are computed by the server');
   if (typeof name !== 'string' || !name.trim() || name.length>200 ||
-      !Number.isFinite(Number(experience)) || experience<0 || experience>80) fail(400,'Invalid candidate profile');
-  const data = { name:name.trim(),experience:Number(experience),score:0,status:'reviewing' };
+      (experience != null && (!Number.isFinite(experience) || experience<0 || experience>80))) fail(400,'Invalid candidate profile');
+  const data = { name:name.trim(),experience,score:0,status:'reviewing' };
   for (const key of ['education','email','phone','college','recentCompany','recentRole']) {
     if (req.body[key] != null) {
       if (typeof req.body[key] !== 'string' || req.body[key].length>300) fail(400,'Invalid profile field');
       data[key] = req.body[key];
     }
   }
-  const skills = req.body.skills || [];
+  const skills = req.body.skills ?? [];
   data.skills = typeof skills==='string' ? skills.split(',').map(s=>s.trim()).filter(Boolean) : skills;
   if (!Array.isArray(data.skills) || data.skills.length>100 || data.skills.some(s=>typeof s!=='string'||s.length>80)) fail(400,'Invalid skills');
+  const key = req.body.clientKey;
+  if (key !== undefined && (typeof key !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(key))) fail(400,'Invalid creation key');
+  if (key) {
+    data.clientKey = key;
+    data.clientHash = require('node:crypto').createHash('sha256').update(JSON.stringify([data,resumeId])).digest('hex');
+  }
   const row = await mutateSession(req.screening._id,req.user.id,async(parent,tx)=>{
+    if (key) {
+      const previous = await Candidate.findOne({sessionId:parent._id,clientKey:key}).select('+clientHash').session(tx);
+      if (previous) {
+        if (previous.clientHash !== data.clientHash) fail(409,'Candidate input changed since the earlier request');
+        return Candidate.findById(previous._id).session(tx);
+      }
+    }
     let resume;
     if (resumeId) {
       resume = await Resume.findOneAndUpdate({
@@ -148,11 +166,25 @@ router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
     }
     const job = await require('../jobs/job.model').findOne({_id:parent.jobId,createdBy:req.user.id}).session(tx);
     if (!job) fail(404,'Job unavailable');
-    const text = resume?.rawText || [data.skills.join(', '),data.experience+' years experience',data.education].filter(Boolean).join('\n');
+    const {profileEvidence, evidence, scoreEvidence} = require('../../lib/scorer');
+    const documentSignals = resume && (resume.signals || evidence(resume.rawText || ''));
+    const reviewed = profileEvidence(data);
+    const effective = {...(documentSignals || reviewed)};
+    if (resume) {
+      for (const key of ['skills','experience','education']) {
+        if (!(key in req.body)) data[key] = resume.parsed[key];
+        else if (JSON.stringify(data[key]) !== JSON.stringify(resume.parsed[key])) {
+          effective[key] = reviewed[key];
+          if (key === 'skills') effective.negative = {};
+        }
+      }
+      data.reviewedSignals = effective;
+    }
+    if (parent.publishedRubric && parent.scorerVersion && parent.scorerVersion !== require('../../lib/scorer').VERSION) fail(409,'Re-run this pipeline with the current scorer before adding a candidate');
     const snapshot = parent.publishedRubric || {description:job.description,weights:parent.weights.toObject()};
-    const {scoreEvidence,evidence} = require('../../lib/scorer');
-    const result = scoreEvidence(resume?.signals || evidence(text),snapshot.description,snapshot.weights);
+    const result = scoreEvidence(effective,snapshot.description,snapshot.weights);
     parent.publishedRubric = snapshot;
+    parent.scorerVersion = result.version;
     parent.rubricVersion ??= require('node:crypto').createHash('sha256').update(JSON.stringify([result.version,snapshot.description,snapshot.weights])).digest('hex');
     const row = new Candidate({...data,sessionId:parent._id, rubricVersion:parent.rubricVersion, recommendation: !result.applicable ? 'insufficient criteria' : result.total>=75 ? 'strong match' : 'review evidence', score:result.total,scoreBreakdown:result.breakdown,
       matchedSkills:result.matchedSkills,missingSkills:result.missingSkills,criteria:result.criteria,scorerVersion:result.version});

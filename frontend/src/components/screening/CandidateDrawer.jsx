@@ -181,6 +181,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
           </div>)}
         </div>
 
+        {candidate.skills?.length > 0 && <p>Profile skills: {candidate.skills.join(', ')}</p>}
         {/* Skills */}
         {((candidate.matchedSkills || candidate.skills)?.length > 0 || candidate.missingSkills?.length > 0) && (
           <div style={{ marginBottom: 16 }}>
@@ -197,7 +198,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
             </div>
             <p style={{ fontSize: 10, color: 'var(--text-3)', marginTop: 6 }}>
               <span style={{ color: 'var(--green)' }}>■</span> matched &nbsp;
-              <span style={{ color: 'var(--red)' }}>■</span> missing from JD
+              <span style={{ color: 'var(--red)' }}>■</span> missing evidence
             </p>
           </div>
         )}
@@ -214,7 +215,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
             }}
           >
             <p style={{ fontSize: 11, fontWeight: 500, color: 'var(--orange)', marginBottom: 4 }}>
-              Missing required skills
+              Job skills without matching evidence
             </p>
             <p style={{ fontSize: 11, color: 'var(--text-2)', lineHeight: 1.6 }}>
               {candidate.missingSkills.slice(0, 5).join(', ')}

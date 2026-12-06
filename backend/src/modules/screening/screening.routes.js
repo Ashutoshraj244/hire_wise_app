@@ -1,8 +1,10 @@
+const {removePipeline} = require('../../lib/pipeline-cleanup');
+const {validateJob,validateWeights} = require('../../lib/job-input');
 const { randomUUID, createHash } = require('node:crypto');
 const Job = require('../jobs/job.model');
 const { fail } = require('../../middleware/resources');
 const { mutateSession, summarize } = require('../../lib/session-store');
-const { VERSION, scoreEvidence, evidence } = require('../../lib/scorer');
+const { VERSION, scoreEvidence, evidence, profileEvidence } = require('../../lib/scorer');
 const { jobAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const { requireAuth } = require('../../middleware/auth');
@@ -12,18 +14,29 @@ const Resume = require('../resumes/resume.model');
 const Candidate = require('../candidates/candidate.model');
 
 const router = express.Router();
+async function initialWeights(owner,tx) {
+  const user = await require('../auth/user.model').findById(owner).select('settings.scoringWeights').session(tx);
+  const weights = user?.settings?.scoringWeights?.toObject();
+  try { validateWeights(weights); return weights; }
+  catch { return undefined; } // Older accounts may have invalid preferences.
+}
 
 // An import retry can reuse the original job and session even if the client lost the response.
 router.post('/draft',requireAuth,asyncHandler(async(req,res)=>{
   const {key,title,company,description} = req.body;
   if (typeof key!=='string' || !/^[a-zA-Z0-9-]{16,80}$/.test(key)) fail(400,'Invalid import key');
   require('../../lib/job-input').validateJob(req.body,true);
+  const importHash = createHash('sha256').update(JSON.stringify([title,company || '',description])).digest('hex');
   const filter={createdBy:req.user.id,importKey:key};
   await Job.db.transaction(async tx=>{
-    if (await ScreeningSession.exists(filter).session(tx)) return;
-    const job = new Job({title,company,description,createdBy:req.user.id});
+    const prior = await ScreeningSession.findOne(filter).session(tx);
+    if (prior) {
+      if (prior.importHash && prior.importHash !== importHash) fail(409,'This import already has different job details');
+      return;
+    }
+    const job = new Job({title,company,description,importCreated:true,createdBy:req.user.id});
     await job.save({session:tx});
-    await new ScreeningSession({...filter,jobId:job._id}).save({session:tx});
+    await new ScreeningSession({...filter,importHash,jobId:job._id,weights:await initialWeights(req.user.id,tx)}).save({session:tx});
   });
   res.json(await ScreeningSession.findOne(filter).populate('jobId','title company description'));
 }));
@@ -40,7 +53,7 @@ router.post(
     const session = await Job.db.transaction(async tx => {
       const owned = await Job.updateOne({_id:jobId,createdBy:req.user.id},{$inc:{__v:1}}).session(tx);
       if (!owned.matchedCount) fail(404,'Job unavailable');
-      const session = new ScreeningSession({jobId,createdBy:req.user.id});
+      const session = new ScreeningSession({jobId,createdBy:req.user.id,weights:await initialWeights(req.user.id,tx)});
       return session.save({session:tx});
     });
     res.status(201).json(session);
@@ -54,6 +67,9 @@ router.post(
   sessionAccess,
   asyncHandler(async (req, res) => {
     const owner = req.user.id, id = req.screening._id;
+    const {jobChanges, weights: newWeights} = req.body || {};
+    if (jobChanges !== undefined) validateJob(jobChanges,true);
+    if (newWeights !== undefined) validateWeights(newWeights);
     const runToken = randomUUID();
     const claimed = await ScreeningSession.findOneAndUpdate({
       _id: id, createdBy: owner, $or: [
@@ -65,10 +81,16 @@ router.post(
       const result = await mutateSession(id, owner, async (session, tx) => {
         const job = await Job.findOne({ _id: session.jobId, createdBy: owner }).session(tx);
         if (!job) fail(409, 'Job unavailable');
+        if (jobChanges) {
+          job.title = jobChanges.title;
+          job.description = jobChanges.description;
+          await job.save({session:tx});
+        }
+        if (newWeights) session.weights = newWeights;
         const weights = session.weights.toObject ? session.weights.toObject() : session.weights;
         const rubricVersion = createHash('sha256').update(JSON.stringify([VERSION,job.description,weights])).digest('hex');
         const resumes = await Resume.find({ sessionId: id, uploadedBy:owner, expiresAt: null }).session(tx);
-        const rows = await Candidate.find({ sessionId: id }).session(tx);
+        const rows = await Candidate.find({ sessionId: id }).select('+reviewedSignals').session(tx);
         const linked = new Map(rows.filter(c => c.resumeId).map(c => [String(c.resumeId),c]));
         const signals = new Map();
         for (const resume of resumes) {
@@ -81,21 +103,18 @@ router.post(
           signals.set(String(row._id), resume.signals || evidence(resume.rawText || ''));
         }
         for (const row of rows) {
-          const profile = [(row.skills || []).join(', '), row.experience && row.experience + ' years experience', row.education].filter(Boolean).join('\n');
-          const score = scoreEvidence(signals.get(String(row._id)) || evidence(profile),job.description,weights);
+          const score = scoreEvidence(row.reviewedSignals || signals.get(String(row._id)) || profileEvidence(row),job.description,weights);
           Object.assign(row, { score: score.total, scoreBreakdown: score.breakdown, matchedSkills: score.matchedSkills,
             missingSkills: score.missingSkills, criteria: score.criteria, scorerVersion: VERSION, rubricVersion,
             recommendation: !score.applicable ? 'insufficient criteria' : score.total >= 75 ? 'strong match' : 'review evidence',
             shortlisted: row.status === 'shortlisted' });
         }
         rows.sort((a,b) => b.score - a.score || String(a._id).localeCompare(String(b._id)));
-        for (const [index,row] of rows.entries()) {
-          row.rank = index+1;
-          await row.save({ session: tx });
-        }
+        rows.forEach((row,index) => { row.rank = index+1; });
+        if (rows.length) await Candidate.bulkSave(rows,{session:tx});
         Object.assign(session,{ status:'completed', runToken: undefined, leaseUntil: undefined, publishedRubric: {description:job.description,weights}, scorerVersion: VERSION, rubricVersion });
         await summarize(session,tx);
-        return { session, candidates: rows };
+        return { session, candidates: rows.map(row => { const data = row.toObject(); delete data.reviewedSignals; return data; }) };
       }, { runToken });
       res.json(result);
     } catch (err) {
@@ -104,6 +123,21 @@ router.post(
     }
   })
 );
+
+router.get('/:sessionId/overview',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
+  const [overview] = await Candidate.aggregate([
+    {$match:{sessionId:req.screening._id}},
+    {$facet:{
+      bands:[{$group:{_id:{$switch:{branches:[
+        {case:{$eq:['$recommendation','insufficient criteria']},then:'unknown'},
+        {case:{$gte:['$score',75]},then:'strong'},
+        {case:{$gte:['$score',65]},then:'good'}
+      ],default:'low'}},count:{$sum:1}}}],
+      top:[{$match:{recommendation:{$ne:'insufficient criteria'}}},{$sort:{score:-1,_id:1}},{$limit:1},{$project:{name:1,experience:1,education:1,score:1}}]
+    }}
+  ]);
+  res.json({bands:Object.fromEntries(overview.bands.map(b => [b._id,b.count])),top:overview.top[0] || null});
+}));
 
 // Get all sessions for the logged-in user
 router.get(
@@ -137,10 +171,7 @@ router.patch(
   sessionAccess,
   asyncHandler(async (req, res) => {
     const { weights } = req.body;
-    const keys = ['skills','education','experience','keyword'];
-    if (!weights || Object.keys(weights).length !== 4 || !keys.every(k => Number.isInteger(weights[k]) && weights[k] >= 0 && weights[k] <= 100)
-      || keys.reduce((sum,k) => sum + weights[k],0) !== 100) fail(400, 'Four integer weights must total 100');
-    
+    validateWeights(weights);
     const session = await ScreeningSession.findOneAndUpdate(
       { _id: req.params.sessionId, createdBy: req.user.id },
       { $set: { weights } },
@@ -158,9 +189,7 @@ router.delete(
   sessionAccess,
   asyncHandler(async (req, res) => {
     await mutateSession(req.params.sessionId, req.user.id, async (session, tx) => {
-      await Candidate.deleteMany({sessionId:session._id}).session(tx);
-      await Resume.deleteMany({sessionId:session._id}).session(tx);
-      await session.deleteOne({ session:tx });
+      await removePipeline(session,tx);
     });
     res.json({ message: 'Session deleted' });
   })

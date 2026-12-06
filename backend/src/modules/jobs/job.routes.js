@@ -11,14 +11,14 @@ const { fail } = require('../../middleware/resources');
 const {validateJob} = require('../../lib/job-input');
 const router = express.Router();
 
-const {upload, capacity} = require('../../middleware/uploads');
+const {upload, capacity, parseUpload} = require('../../middleware/uploads');
 
 router.post(
   '/parse',
   requireAuth,
   capacity,
   upload.single('file'),
-  asyncHandler(async (req, res) => {
+  parseUpload(async (req, res) => {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
 
     try {

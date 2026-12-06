@@ -50,9 +50,9 @@ function FileRow({ file, status, onRemove }) {
         </p>
       </div>
       {status === 'error' && <AlertCircle size={13} color="var(--red)" />}
-      {status === 'ready' && (
+      {(
         <button
-          onClick={() => onRemove(file.name)}
+          aria-label={'Remove '+file.name} onClick={() => onRemove(file)}
           style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--text-3)' }}
         >
           <X size={13} />
@@ -85,7 +85,7 @@ export default function UploadPage() {
   const navigate = useNavigate();
   const { addNewSession } = useAuth();
   const [files, setFiles] = useState([]);
-  const [fileErrors, setFileErrors] = useState({});
+
   const [jdText, setJdText] = useState('');
   const [jdError, setJdError] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -93,7 +93,7 @@ export default function UploadPage() {
   const [processing, setProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState(0); // 0–4
   const [processResult, setProcessResult] = useState(null);
-  const draft = useRef(null);
+
   const fileInputRef = useRef();
   const jdFileInputRef = useRef();
   const [parsingJd, setParsingJd] = useState(false);
@@ -106,19 +106,12 @@ export default function UploadPage() {
   }
 
   function addFiles(incoming) {
-    const newErrors = {};
-    const valid = [];
-    incoming.forEach((f) => {
-      const err = validateFile(f);
-      if (err) {
-        newErrors[f.name] = err;
-        valid.push({ file: f, status: 'error' });
-      } else if (!files.find((x) => x.file.name === f.name)) {
-        valid.push({ file: f, status: 'ready' });
-      }
+    if (files.length + incoming.length > 20) { setJdError('Choose up to 20 files per batch.'); return; }
+    const added = incoming.map(file => {
+      const error = validateFile(file);
+      return {id:crypto.randomUUID(),file,error,status:error ? 'error' : 'ready'};
     });
-    setFileErrors((prev) => ({ ...prev, ...newErrors }));
-    setFiles((prev) => [...prev, ...valid]);
+    setFiles(prev => [...prev,...added]);
   }
 
   function handleDrop(e) {
@@ -132,13 +125,9 @@ export default function UploadPage() {
     e.target.value = '';
   }
 
-  function removeFile(name) {
-    setFiles((prev) => prev.filter((f) => f.file.name !== name));
-    setFileErrors((prev) => {
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+  function removeFile(file) {
+    setFiles((prev) => prev.filter((f) => f.file !== file));
+
   }
 
   async function handleJdFileInput(e) {
@@ -182,11 +171,12 @@ export default function UploadPage() {
     try {
       setProcessingStep(1); // "Parsing uploaded files"
 
-      if (!draft.current || draft.current.description !== jdText) {
-        draft.current = {key: crypto.randomUUID(), description:jdText};
-      }
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jdText));
+      const storageKey = 'hw_import_' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+      const key = sessionStorage.getItem(storageKey) || crypto.randomUUID();
+      sessionStorage.setItem(storageKey,key);
       const session = await api.post('/screening/draft', {
-        ...draft.current, title:jdText.trim().split('\n')[0].slice(0,100)
+        key, description:jdText, title:jdText.trim().split('\n')[0].slice(0,100)
       });
       const sessionId = session._id;
       const job = session.jobId;
@@ -205,7 +195,11 @@ export default function UploadPage() {
         },
       });
 
-      setFileErrors(Object.fromEntries(uploadRes.results.filter(r => !r.ok).map(r => [r.fileName,r.error])));
+      const outcomes = new Map(validFiles.map((entry,i) => [entry.id,uploadRes.results[i]]));
+      setFiles(prev => prev.map(entry => {
+        const outcome = outcomes.get(entry.id);
+        return outcome && !outcome.ok ? {...entry,status:'error',error:entry.file.name+' — '+outcome.error} : entry;
+      }));
       if (!uploadRes.uploaded) throw new Error(uploadRes.results.map(r=>r.error).join('; '));
       setProcessingStep(3); // "Scoring against job description"
       setProcessingStep(4); // "Ranking candidates"
@@ -213,7 +207,7 @@ export default function UploadPage() {
       const runRes = await api.post(`/screening/${sessionId}/run`, { jdText });
       setProcessingStep(5);
 
-      draft.current = null;
+      sessionStorage.removeItem(storageKey);
       addNewSession({ ...runRes.session, jobId:job });
       setProcessing(false);
       setProcessResult({
@@ -250,6 +244,8 @@ export default function UploadPage() {
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
+              role="button" tabIndex={0} aria-label="Choose resumes"
+              onKeyDown={e => { if (['Enter',' '].includes(e.key)) { e.preventDefault(); fileInputRef.current?.click(); } }}
               onClick={() => fileInputRef.current?.click()}
               style={{
                 border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
@@ -282,8 +278,8 @@ export default function UploadPage() {
             {/* File list */}
             {files.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 12 }}>
-                {files.map(({ file, status }) => (
-                  <FileRow key={file.name} file={file} status={status} onRemove={removeFile} />
+                {files.map(({ file, status, id }) => (
+                  <FileRow key={id} file={file} status={status} onRemove={removeFile} />
                 ))}
               </div>
             )}
@@ -297,10 +293,10 @@ export default function UploadPage() {
             )}
 
             {/* Error list */}
-            {Object.values(fileErrors).length > 0 && (
+            {files.some(f => f.error) && (
               <div style={{ marginTop: 6 }}>
-                {Object.values(fileErrors).map((e) => (
-                  <p key={e} style={{ fontSize: 11, color: 'var(--red)' }}>{e}</p>
+                {files.filter(f => f.error).map((f) => (
+                  <p key={f.id} style={{ fontSize: 11, color: 'var(--red)' }}>{f.error}</p>
                 ))}
               </div>
             )}

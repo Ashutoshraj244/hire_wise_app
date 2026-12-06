@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const BASE = process.env.REACT_APP_API_URL || 'http://localhost:4000/api';
+const BASE = import.meta.env.REACT_APP_API_URL || 'http://localhost:4000/api';
 
 const api = axios.create({
   baseURL: BASE.replace(/\/+$/, '').replace(/(?:\/api)?$/, '/api'),

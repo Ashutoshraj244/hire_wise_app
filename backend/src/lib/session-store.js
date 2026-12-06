@@ -20,7 +20,7 @@ async function summarize(parent, tx) {
     updateOne:{filter:{_id:row._id},update:{$set:{rank:i+1}}}
   }]);
   if (ranks.length) await Candidate.bulkWrite(ranks,{session:tx});
-  parent.resumeCount = rows.length;
+  parent.resumeCount = await require('../modules/resumes/resume.model').countDocuments({sessionId:parent._id, expiresAt:null}).session(tx);
   parent.shortlistedCount = rows.filter(c => c.status === 'shortlisted').length;
   parent.topCandidate = rows[0]?.name || '';
   parent.topScore = rows[0]?.score || 0;

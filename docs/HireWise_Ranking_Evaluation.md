@@ -10,7 +10,7 @@ The baseline is the original parser and scorer logic from `b19798d`. It matches 
 
 Skill precision is TP/(TP+FP), recall is TP/(TP+FN), and F1 is 2TP/(2TP+FP+FN), pooled per split. Ranking metrics average by job. The relevant threshold for Precision@2 and Recall@2 is grade 2. NDCG@2 sums (2^grade−1)/log₂(rank+1) and divides by the ideal top-two sum. Ties use profile ID in the evaluator.
 
-## Measured results
+## Initial implementation results
 
 | Split and engine | Skill precision | Skill recall | Skill F1 | P@2 | R@2 | NDCG@2 | Extraction + ranking |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -22,3 +22,7 @@ Skill precision is TP/(TP+FP), recall is TP/(TP+FN), and F1 is 2TP/(2TP+FP+FN), 
 The measured rubric was slower here. Timing includes regex setup effects and has no throughput interpretation. In the evaluation split it mistook “Spring semester” for a framework mention. The original missed aliases and non-technical vocabulary and mislabeled overlapping names. Synthetic scores measure agreement with this corpus. Broader occupational coverage, multilingual extraction, fairness, real hiring outcomes and calibration against independent labels remain unmeasured.
 
 Ranking uses text fixtures to isolate the algorithm. Separate end-to-end tests verified 2/2 supported document fixtures (one text PDF and one DOCX) and correctly rejected an unsupported file in the same batch. The parser unit check rejected an image-only PDF. This fixture pass rate is format smoke coverage.
+
+## Follow-up regression evaluation
+
+The revised rules handle decimal experience, common negations, skill alternatives and ordinary uses of Go and Spring. The existing evaluation split now yields 1.000 for extraction F1 and NDCG@2. The Spring example informed the correction, so this rerun measures regression behavior on known cases. An independently labeled holdout is still required to estimate performance on new applications.

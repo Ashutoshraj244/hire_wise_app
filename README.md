@@ -35,3 +35,9 @@ PDFs need extractable text. OCR and legacy DOC are outside the supported formats
 - [Ranking evaluation](docs/HireWise_Ranking_Evaluation.md)
 - [Review corrections](docs/HireWise_Review_Corrections.md)
 - [Implementation log](docs/HireWise_Implementation_Log.md)
+
+## Deployment and retention
+
+The frontend uses Vite. Its production bundle is written to `frontend/build`. Set `REACT_APP_API_URL` at build time and route SPA paths to `index.html`. The API checks Poppler and transaction-capable MongoDB during startup. Run `node scripts/preflight.js` from the backend directory against an existing database before an upgrade. It reports duplicate candidate/document links and legacy full-text records without changing them. Back up the database and reconcile duplicates with the reviewer before building the unique index.
+
+Set `ABANDONED_DRAFT_HOURS` to expire pending import drafts without candidates. Set `COMPLETED_SESSION_RETENTION_DAYS` to expire completed sessions after the configured period without a session update. Both default to zero (disabled). An hourly sweep rechecks eligibility and removes linked records transactionally, up to 100 eligible sessions per policy per pass. Exported files are controlled by their recipients. Choose retention periods with the data owner before enabling deletion.

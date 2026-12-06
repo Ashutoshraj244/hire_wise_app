@@ -27,3 +27,18 @@ test('image-only PDF produces an actionable unsupported-document error',async()=
   const bytes=require('node:fs').readFileSync(require('node:path').join(__dirname,'fixtures/image-only.pdf'));
   await assert.rejects(extractText(bytes,'scan.pdf'),/No extractable text/);
 });
+
+test('negation, ordinary verbs, decimals and alternative requirements',()=>{
+  for (const [profile,job,expected] of [
+    ['I have never used Java','Required: Java',0],
+    ['Ready to go to work','Required: Go',0],
+    ['1.5 years experience','3 years experience',50],
+    ['React','Required: React or Angular',100],
+    ['Angular and SQL','Required: React or Angular and SQL',100],
+    ['React',"Required: React\nOptional: master's degree",83]
+  ]) assert.equal(scoreWithText({},profile,job).total,expected);
+});
+test('academic term does not imply a framework qualification',()=>{
+  assert.equal(scoreWithText({},'Spring semester teaching history','Required: Spring').total,0);
+  assert.equal(scoreWithText({},'Built services with Spring Boot','Required: Spring').total,100);
+});

@@ -26,6 +26,8 @@ export function AuthProvider({ children }) {
     try { return stored ? JSON.parse(stored) : null; } catch { sessionStorage.removeItem('hw_user'); return null; }
   });
 
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const [sessionsError,setSessionsError] = useState('');
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(() => {
     return localStorage.getItem('hw_active_session_id') || '';
@@ -58,6 +60,7 @@ export function AuthProvider({ children }) {
         const res = await api.get('/screening');
         if (current && Array.isArray(res)) {
           setSessions(res);
+          setSessionsError('');
           
           // Set initial active session if none selected
           if (res.length > 0 && !res.some(s => s._id === activeSessionId)) {
@@ -66,20 +69,23 @@ export function AuthProvider({ children }) {
           }
         }
       } catch (err) {
-        console.error('Failed to load server sessions:', err);
+        if (current) setSessionsError('Could not load screening sessions.');
       }
     }
     
     fetchServerSessions();
     return () => { current = false; };
-  }, [user]);
+  }, [user,sessionRevision]);
 
   function login(userData) {
     sessionStorage.setItem('hw_user', JSON.stringify(userData));
     setUser(userData);
   }
 
-  function logout() {
+  async function logout() {
+    try { await api.post('/auth/logout',{}); }
+    catch { alert('Signed out in this tab. The server could not confirm token revocation.'); }
+    Object.keys(sessionStorage).filter(k=>k.startsWith('hw_import_')).forEach(k=>sessionStorage.removeItem(k));
     sessionStorage.removeItem('hw_user');
     localStorage.removeItem('hw_active_session_id');
     setUser(null);
@@ -110,6 +116,7 @@ export function AuthProvider({ children }) {
         const nextId = updated.length > 0 ? (updated[0]._id || updated[0].id) : '';
         changeActiveSession(nextId);
       }
+      return true;
     } catch (err) {
       console.error('Failed to delete session on server:', err);
       alert('Failed to delete session from server.');
@@ -143,7 +150,8 @@ export function AuthProvider({ children }) {
         login,
         logout,
         sessions,
-        setSessions,
+        sessionsError,
+        refreshSessions: () => setSessionRevision(n=>n+1),
         activeSessionId,
         changeActiveSession,
         addNewSession,

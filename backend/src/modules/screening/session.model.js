@@ -4,6 +4,7 @@ const screeningSessionSchema = new mongoose.Schema(
   {
     jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'Job', required: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    importHash: String,
     importKey: String,
     revision: { type: Number, default: 0 },
     runToken: String,

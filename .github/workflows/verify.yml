@@ -23,6 +23,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: docker compose up -d --wait
       - run: npm ci --prefix backend && npm ci --prefix frontend
+      - run: npm audit --prefix backend --audit-level=high && npm audit --prefix frontend --audit-level=high
       - run: npm test --prefix backend && npm run evaluate --prefix backend
       - run: npm run build --prefix frontend
       - run: npx --no-install playwright install --with-deps chromium
@@ -31,7 +32,7 @@ jobs:
         run: |
           export JWT_SECRET="$(openssl rand -hex 32)"
           PORT=4100 npm start --prefix backend >/tmp/hirewise-api.log 2>&1 &
-          BROWSER=none PORT=3100 npm start --prefix frontend >/tmp/hirewise-ui.log 2>&1 &
+          npm run preview --prefix frontend -- --port 3100 >/tmp/hirewise-ui.log 2>&1 &
           curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://localhost:4100/ready
           curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://localhost:3100/login >/dev/null
       - run: npm run test:integration --prefix backend

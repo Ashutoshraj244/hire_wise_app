@@ -17,6 +17,10 @@ Five unit checks, two integration checks and one Chromium end-to-end check passe
 
 Independent review identified mixed rubric revisions on manual insertion, stale attachment state, degree and negation misclassification, differing upload limits and pagination consistency. The branch addresses these through published rubric reuse, transactionally recalculated ranks, draft reset, narrower evidence matching, shared upload limits and revision checks. The DOCX parser was changed to read only the bounded document body. Existing deployments must preflight duplicate legacy links before building the unique index. The previous cloud onboarding settings use standalone MongoDB and describe the original branch. Use the branch README for replica-set and Poppler setup.
 
-## Outstanding work
+## Findings at the initial review
 
 The audit found 5 backend runtime package entries (2 critical, 1 high, 1 moderate, 1 low) and 17 frontend runtime entries (6 high, 11 moderate). The full frontend audit reported 333 entries, including the CRA build tree. Counts are registry-reported package entries and include transitive or meta-vulnerabilities. Remaining entries involve Express dependencies, Router, Tailwind and tooling, among others. A production release needs applicability review and supported updates. No production deployment, load test, independent ranking labels, or comprehensive accessibility sweep was part of local verification. The corrections register documents partial findings individually.
+
+## Follow-up fixes and verification
+
+Reviewer corrections survive rescoring, document counts distinguish manual candidates, and missing experience remains unknown. The browser uses server-side table pagination, validates downloaded workbook cells in CI and navigates away from deleted pipelines. Edit-and-run publication rolls back on failure. Import and manual candidate retries are keyed. Auth counters and token revocations are shared across instances. The frontend moved to Vite and the API moved to Express 5. Fresh full audits of both lockfiles reported zero findings. Seven scorer/parser checks, seven database/API workflows and a Chromium workflow passed locally, including retention cleanup that preserves active sessions and shared jobs.
