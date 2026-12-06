@@ -17,7 +17,7 @@ async function ingest(file, req, staged) {
   for (const field of [parsed.email,parsed.phone]) if (field) redacted = redacted.replaceAll(field,'');
   const signals = require('../../lib/scorer').evidence(redacted);
   return mutateSession(req.screening._id,req.user.id,async (session,tx) => {
-    let resume = await Resume.findOne({sessionId:session._id,digest}).session(tx);
+    let resume = await Resume.findOne({sessionId:session._id,uploadedBy:req.user.id,digest}).session(tx);
     if (!resume) resume = new Resume({ sessionId:session._id, digest, uploadedBy:req.user.id, parsed,
       fileName:file.originalname, mimeType:file.mimetype, signals, expiresAt: staged ? new Date(Date.now()+3600000) : undefined });
     if (!staged) resume.expiresAt = undefined;
@@ -46,7 +46,7 @@ router.post('/parse-and-upload',requireAuth,capacity,upload.single('file'),sessi
   res.json({success:true,resumeId:resume._id,parsed:resume.parsed});
 }));
 router.get('/session/:sessionId',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
-  res.json(await Resume.find({sessionId:req.screening._id}).select('-rawText -signals -digest').lean());
+  res.json(await Resume.find({sessionId:req.screening._id,uploadedBy:req.user.id}).select('-rawText -signals -digest').lean());
 }));
 router.delete('/:id',requireAuth,resumeAccess,asyncHandler(async(req,res)=>{
   await mutateSession(req.screening._id,req.user.id,async(session,tx)=>{

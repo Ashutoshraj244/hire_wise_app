@@ -137,14 +137,17 @@ router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
   data.skills = typeof skills==='string' ? skills.split(',').map(s=>s.trim()).filter(Boolean) : skills;
   if (!Array.isArray(data.skills) || data.skills.length>100 || data.skills.some(s=>typeof s!=='string'||s.length>80)) fail(400,'Invalid skills');
   const row = await mutateSession(req.screening._id,req.user.id,async(parent,tx)=>{
+    let resume;
     if (resumeId) {
-      const resume = await Resume.findOneAndUpdate({_id:objectId(resumeId),sessionId:parent._id},{ $unset:{expiresAt:1} },{session:tx});
+      resume = await Resume.findOneAndUpdate({
+        _id:objectId(resumeId), sessionId:parent._id, uploadedBy:req.user.id,
+        $or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}],
+      }, { $unset:{expiresAt:1} }, {session:tx});
       if (!resume) fail(404,'Resume unavailable');
       data.resumeId = resumeId;
     }
     const job = await require('../jobs/job.model').findOne({_id:parent.jobId,createdBy:req.user.id}).session(tx);
     if (!job) fail(404,'Job unavailable');
-    const resume = data.resumeId && await Resume.findById(data.resumeId).session(tx);
     const text = resume?.rawText || [data.skills.join(', '),data.experience+' years experience',data.education].filter(Boolean).join('\n');
     const snapshot = parent.publishedRubric || {description:job.description,weights:parent.weights.toObject()};
     const {scoreEvidence,evidence} = require('../../lib/scorer');

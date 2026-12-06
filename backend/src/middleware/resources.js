@@ -30,13 +30,16 @@ const jobAccess = asyncHandler(async (req, res, next) => {
   next();
 });
 
-function childAccess(Model) {
+function childAccess(Model, uploaderScoped = false) {
   return asyncHandler(async (req, res, next) => {
-    const child = await Model.findById(objectId(req.params.id)).select('sessionId');
+    const child = await Model.findOne({
+      _id: objectId(req.params.id),
+      ...(uploaderScoped && { uploadedBy: req.user.id }),
+    }).select('sessionId');
     if (!child) fail(404, 'Record unavailable');
     req.screening = await ownedSession(String(child.sessionId), req.user.id);
     next();
   });
 }
 
-module.exports = { fail, objectId, sessionAccess, jobAccess, candidateAccess: childAccess(Candidate), resumeAccess: childAccess(Resume) };
+module.exports = { fail, objectId, sessionAccess, jobAccess, candidateAccess: childAccess(Candidate), resumeAccess: childAccess(Resume, true) };
