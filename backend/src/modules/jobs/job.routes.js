@@ -1,6 +1,5 @@
 const { jobAccess } = require('../../middleware/resources');
 const express = require('express');
-const multer = require('multer');
 const { requireAuth } = require('../../middleware/auth');
 const { asyncHandler } = require('../../middleware/errorHandler');
 const Job = require('./job.model');
@@ -12,22 +11,12 @@ const { fail } = require('../../middleware/resources');
 const {validateJob} = require('../../lib/job-input');
 const router = express.Router();
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter(_, file, cb) {
-    const allowed = [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ];
-    cb(null, allowed.includes(file.mimetype));
-  },
-});
+const {upload, capacity} = require('../../middleware/uploads');
 
 router.post(
   '/parse',
   requireAuth,
+  capacity,
   upload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });

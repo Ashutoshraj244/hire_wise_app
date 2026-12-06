@@ -9,5 +9,5 @@ export default function Modal({ label, onDismiss, children }) {
     return () => { dialog.close(); trigger?.focus(); };
   }, []);
   return <dialog ref={ref} aria-label={label} onCancel={event => { event.preventDefault(); onDismiss(); }}
-    style={{ padding:0, border:0, background:'transparent', overflow:'visible' }}>{children}</dialog>;
+    style={{ width:"100vw", height:"100vh", maxWidth:"100vw", maxHeight:"100vh", padding:0, border:0, background:'transparent', overflow:'visible' }}>{children}</dialog>;
 }

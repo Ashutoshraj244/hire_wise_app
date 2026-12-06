@@ -52,7 +52,7 @@ export default function Account() {
 
   const currentBannerStyle = BANNERS.find(b => b.id === activeBanner)?.value || BANNERS[0].value;
 
-  // Handle entire profile save to Atlas
+  // Handle entire profile save
   async function handleSubmit(e) {
     e.preventDefault();
     setSaving(true);
@@ -71,7 +71,7 @@ export default function Account() {
       setShowToast(true);
     } catch (err) {
       console.error(err);
-      setError('Could not update profile on server. Check MongoDB Atlas connection.');
+      setError('Could not update profile on server. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -111,7 +111,7 @@ export default function Account() {
           >
             <CheckCircle2 size={16} color="var(--green)" />
             <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--green)' }}>
-              Settings saved successfully to MongoDB Atlas!
+              Settings saved successfully.
             </span>
           </div>
         )}

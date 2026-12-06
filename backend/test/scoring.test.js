@@ -18,3 +18,12 @@ test('only configured evidence earns points',()=>{
 test('invalid file declarations produce document errors',async()=>{
   await assert.rejects(extractText(Buffer.from('text'),'pretend.pdf'),{name:'DocumentError'});
 });
+test('omission, explicit negative and ambiguous degree terms',()=>{
+  assert.equal(scoreWithText({},'No experience with Java','Required: Java').criteria[0].outcome,'below requirement');
+  assert.equal(scoreWithText({},'JavaScript','Required: Java').criteria[0].outcome,'missing evidence');
+  for (const text of ['Scrum Master','No bachelor\'s degree','Pursuing a master\'s degree']) assert.equal(evidence(text).education,null);
+});
+test('image-only PDF produces an actionable unsupported-document error',async()=>{
+  const bytes=require('node:fs').readFileSync(require('node:path').join(__dirname,'fixtures/image-only.pdf'));
+  await assert.rejects(extractText(bytes,'scan.pdf'),/No extractable text/);
+});

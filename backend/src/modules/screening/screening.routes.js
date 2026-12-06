@@ -2,7 +2,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const Job = require('../jobs/job.model');
 const { fail } = require('../../middleware/resources');
 const { mutateSession, summarize } = require('../../lib/session-store');
-const { VERSION } = require('../../lib/scorer');
+const { VERSION, scoreEvidence, evidence } = require('../../lib/scorer');
 const { jobAccess, sessionAccess } = require('../../middleware/resources');
 const express = require('express');
 const { requireAuth } = require('../../middleware/auth');
@@ -10,7 +10,6 @@ const { asyncHandler } = require('../../middleware/errorHandler');
 const ScreeningSession = require('./session.model');
 const Resume = require('../resumes/resume.model');
 const Candidate = require('../candidates/candidate.model');
-const { scoreWithText } = require('../../lib/scorer');
 
 const router = express.Router();
 
@@ -71,7 +70,7 @@ router.post(
         const resumes = await Resume.find({ sessionId: id, uploadedBy:owner, expiresAt: null }).session(tx);
         const rows = await Candidate.find({ sessionId: id }).session(tx);
         const linked = new Map(rows.filter(c => c.resumeId).map(c => [String(c.resumeId),c]));
-        const texts = new Map();
+        const signals = new Map();
         for (const resume of resumes) {
           let row = linked.get(String(resume._id));
           if (!row) {
@@ -79,11 +78,11 @@ router.post(
               sessionId: id, resumeId: resume._id, status: 'reviewing' });
             rows.push(row);
           }
-          texts.set(String(row._id), resume.rawText);
+          signals.set(String(row._id), resume.signals || evidence(resume.rawText || ''));
         }
         for (const row of rows) {
           const profile = [(row.skills || []).join(', '), row.experience && row.experience + ' years experience', row.education].filter(Boolean).join('\n');
-          const score = scoreWithText(row, texts.get(String(row._id)) || profile, job.description, weights);
+          const score = scoreEvidence(signals.get(String(row._id)) || evidence(profile),job.description,weights);
           Object.assign(row, { score: score.total, scoreBreakdown: score.breakdown, matchedSkills: score.matchedSkills,
             missingSkills: score.missingSkills, criteria: score.criteria, scorerVersion: VERSION, rubricVersion,
             recommendation: !score.applicable ? 'insufficient criteria' : score.total >= 75 ? 'strong match' : 'review evidence',

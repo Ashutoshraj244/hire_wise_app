@@ -30,8 +30,8 @@ function signToken(user) {
 router.post(
   '/login',
   validate([
-    body('email').isEmail().withMessage('Valid email required'),
-    body('password').notEmpty().withMessage('Password required'),
+    body('email').isString().trim().isLength({max:254}).isEmail().withMessage('Valid email required'),
+    body('password').isString().notEmpty().withMessage('Password required'),
   ]),
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
@@ -46,9 +46,9 @@ router.post(
 router.post(
   '/register',
   validate([
-    body('name').notEmpty().withMessage('Name required'),
-    body('email').isEmail().withMessage('Valid email required'),
-    body('password').isLength({ min: 10, max: 72 }).withMessage('Password must be 10 to 72 characters'),
+    body('name').isString().trim().isLength({min:1,max:120}).withMessage('Name required'),
+    body('email').isString().trim().isLength({max:254}).isEmail().withMessage('Valid email required'),
+    body('password').isString().isLength({ min: 10 }).custom(p => Buffer.byteLength(p) <= 72).withMessage('Password must be 10 to 72 characters'),
   ]),
   asyncHandler(async (req, res) => {
     const { name, email, password } = req.body;

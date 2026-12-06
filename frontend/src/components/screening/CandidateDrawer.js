@@ -176,7 +176,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
           </p>
           <p>{candidate.recommendation || 'Awaiting evidence-based scoring'}</p>
           {(candidate.criteria || []).map(c => <div key={c.group + c.label} style={{ marginBottom: 6 }}>
-            <strong>{c.label}</strong> · {c.outcome}
+            <strong>{c.label}</strong> · {c.outcome} · {Number(c.points || 0).toFixed(1)} points
             {c.evidence && <blockquote>{c.evidence}</blockquote>}
           </div>)}
         </div>

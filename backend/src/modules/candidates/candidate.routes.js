@@ -39,19 +39,15 @@ router.get(
       query.$or = ['name','email','skills'].map(key => ({ [key]: { $regex:literal, $options:'i' } }));
     }
     const sortDir = order === 'asc' ? 1 : -1;
-    const total = await Candidate.countDocuments(query);
-    const candidates = await Candidate.find(query)
-      .sort({ [sortBy]: sortDir, _id: 1 })
-      .skip((Number(page) - 1) * Number(limit))
-      .limit(Number(limit))
-      .lean();
-
-    res.json({
-      candidates,
-      total,
-      page: Number(page),
-      pages: Math.ceil(total / Number(limit)),
-    });
+    const pageResult = await Candidate.db.transaction(async tx => {
+      const parent = await require('../screening/session.model').findOne({_id:req.screening._id,createdBy:req.user.id}).session(tx);
+      if (!parent) fail(404,'Session unavailable');
+      const total = await Candidate.countDocuments(query).session(tx);
+      const candidates = await Candidate.find(query).sort({ [sortBy]:sortDir, _id:1 })
+        .skip((Number(page)-1)*Number(limit)).limit(Number(limit)).session(tx).lean();
+      return {candidates,total,page:Number(page),pages:Math.ceil(total/limit),revision:parent.revision || 0};
+    }, {readConcern:{level:'snapshot'}});
+    res.json(pageResult);
   })
 );
 
@@ -120,13 +116,14 @@ async function updateDecision(req,res) {
 router.patch(['/:id/status','/:id/shortlist'],requireAuth,candidateAccess,asyncHandler(updateDecision));
 router.patch('/:id/notes',requireAuth,candidateAccess,asyncHandler(async(req,res)=>{
   if (typeof req.body.notes !== 'string' || req.body.notes.length > 4000) fail(400,'Notes exceed limit or are invalid');
-  const row = await Candidate.findOneAndUpdate({_id:req.params.id,sessionId:req.screening._id},
-    {notes:req.body.notes},{new:true});
+  const row = await mutateSession(req.screening._id,req.user.id,(parent,tx) =>
+    Candidate.findOneAndUpdate({_id:req.params.id,sessionId:parent._id},{notes:req.body.notes},{new:true,session:tx}));
   if (!row) fail(404,'Candidate unavailable');
   res.json({notes:row.notes});
 }));
 router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
   const {name,experience=0,resumeId} = req.body;
+  if ('score' in req.body) fail(400,'Scores are computed by the server');
   if (typeof name !== 'string' || !name.trim() || name.length>200 ||
       !Number.isFinite(Number(experience)) || experience<0 || experience>80) fail(400,'Invalid candidate profile');
   const data = { name:name.trim(),experience:Number(experience),score:0,status:'reviewing' };
@@ -149,12 +146,16 @@ router.post('/',requireAuth,sessionAccess,asyncHandler(async(req,res)=>{
     if (!job) fail(404,'Job unavailable');
     const resume = data.resumeId && await Resume.findById(data.resumeId).session(tx);
     const text = resume?.rawText || [data.skills.join(', '),data.experience+' years experience',data.education].filter(Boolean).join('\n');
-    const result = require('../../lib/scorer').scoreWithText(data,text,job.description,parent.weights);
-    const row = new Candidate({...data,sessionId:parent._id, score:result.total,scoreBreakdown:result.breakdown,
+    const snapshot = parent.publishedRubric || {description:job.description,weights:parent.weights.toObject()};
+    const {scoreEvidence,evidence} = require('../../lib/scorer');
+    const result = scoreEvidence(resume?.signals || evidence(text),snapshot.description,snapshot.weights);
+    parent.publishedRubric = snapshot;
+    parent.rubricVersion ??= require('node:crypto').createHash('sha256').update(JSON.stringify([result.version,snapshot.description,snapshot.weights])).digest('hex');
+    const row = new Candidate({...data,sessionId:parent._id, rubricVersion:parent.rubricVersion, recommendation: !result.applicable ? 'insufficient criteria' : result.total>=75 ? 'strong match' : 'review evidence', score:result.total,scoreBreakdown:result.breakdown,
       matchedSkills:result.matchedSkills,missingSkills:result.missingSkills,criteria:result.criteria,scorerVersion:result.version});
     await row.save({session:tx});
     await summarize(parent,tx);
-    return row;
+    return Candidate.findById(row._id).session(tx);
   });
   res.status(201).json(row);
 }));

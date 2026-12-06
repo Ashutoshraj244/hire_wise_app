@@ -196,6 +196,24 @@ function SessionResults({ activeSessionId }) {
     }
   }
 
+  function clearCandidateForm() {
+      // Reset
+      setCandName('');
+      setCandEmail('');
+      setCandPhone('');
+      setCandExp(0);
+      setCandEdu('');
+      setCandSkills('');
+      setCandCollege('');
+      setCandCompany('');
+      setCandRole('');
+      setAttachedResumeId(null);
+      setAttachedResumeName('');
+  }
+  function cancelCandidate() {
+    clearCandidateForm();
+    setShowAddModal(false);
+  }
   async function handleAddCandidate(e) {
     e.preventDefault();
     if (!candName.trim()) return;
@@ -218,18 +236,7 @@ function SessionResults({ activeSessionId }) {
       await api.post('/candidates', payload);
       
       setCandidates(await loadCandidates(activeSessionId));
-      // Reset
-      setCandName('');
-      setCandEmail('');
-      setCandPhone('');
-      setCandExp(0);
-      setCandEdu('');
-      setCandSkills('');
-      setCandCollege('');
-      setCandCompany('');
-      setCandRole('');
-      setAttachedResumeId(null);
-      setAttachedResumeName('');
+      clearCandidateForm();
       setShowAddModal(false);
     } catch (err) {
       console.error(err);
@@ -691,7 +698,7 @@ function SessionResults({ activeSessionId }) {
                 ) : (
                   pageRows.map((c, i) => {
                     const score = c.scoreBreakdown?.total ?? c.score ?? 0;
-                    const rank = (page - 1) * PAGE_SIZE + i + 1;
+                    const rank = c.rank ?? '—';
                     return (
                       <tr
                         key={c.id}
@@ -954,7 +961,7 @@ function SessionResults({ activeSessionId }) {
 
       {/* Add Candidate Modal */}
       {showAddModal && (
-        <Modal label="Add candidate" onDismiss={()=>!candSaving && setShowAddModal(false)}>
+        <Modal label="Add candidate" onDismiss={()=>!candSaving && !parsingFile && cancelCandidate()}>
         <div
           style={{
             position: 'fixed',
@@ -1135,7 +1142,7 @@ function SessionResults({ activeSessionId }) {
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={cancelCandidate} disabled={parsingFile || candSaving}
                   style={{
                     padding: '6px 12px',
                     background: 'none',

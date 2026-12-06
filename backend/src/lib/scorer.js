@@ -10,28 +10,30 @@ const patterns = Object.entries(aliases).map(([name, forms]) => [name,
   new RegExp('(?:^|[^\\w])(' + [name, ...forms].map(escape).join('|') + ')(?![\\w+#])', 'i')]);
 
 function evidence(text) {
-  const skills = {};
+  const skills = {}, negative = {};
   let experience = null;
   let education = null;
   for (const line of text.split(/[\r\n]+/)) {
     const excerpt = line.trim().slice(0, 180);
     for (const [name, regex] of patterns) {
       const match = regex.exec(line);
-      if (match && !skills[name] && !/\b(?:no|without|lack(?:ing)?)(?:\s+experience\s+(?:in|with))?\s*$/i.test(line.slice(0, match.index + 1))) {
-        skills[name] = line.slice(Math.max(0, match.index - 50), match.index + 110).trim();
-      }
+      if (!match) continue;
+      const prefix = line.slice(0,match.index + 1);
+      const negated = /\b(?:no|without|lack(?:ing)?)(?:\s+experience\s+(?:in|with))?\s*$/i.test(prefix);
+      const target = negated ? negative : skills;
+      target[name] ??= line.slice(Math.max(0,match.index - 50),match.index + 110).trim();
     }
     const years = line.match(/\b(\d{1,2})\+?\s+years?(?:\s+of)?\s+(?:(?:professional|relevant|work|industry|software)\s+)?experience\b/i);
     if (years && Number(years[1]) <= 60 && (!experience || Number(years[1]) > experience.value)) {
       experience = { value: Number(years[1]), excerpt };
     }
-    const degree = line.match(/\b(doctorate|ph\.?d|master(?:['’]s|s)?|bachelor(?:['’]s|s)?)\b/i);
-    if (degree) {
+    const degree = line.match(/\b(doctorate|ph\.?d|master(?:['’]s|s)(?: degree)?|master of|bachelor(?:['’]s|s)(?: degree)?|bachelor of)\b/i);
+    if (degree && !/\b(?:no|without|pursuing|seeking)\s+(?:a\s+)?$/i.test(line.slice(0,degree.index))) {
       const value = /^(ph|doc)/i.test(degree[1]) ? 3 : /^master/i.test(degree[1]) ? 2 : 1;
       if (!education || value > education.value) education = { value, excerpt };
     }
   }
-  return { skills, experience, education };
+  return { skills, negative, experience, education };
 }
 
 function rubric(description) {
@@ -48,24 +50,28 @@ function rubric(description) {
 }
 
 const VERSION = 'evidence-1';
-function scoreWithText(parsed, text, jd, weights = { skills: 50, keyword: 10, experience: 25, education: 15 }) {
-  const job = rubric(jd), found = evidence(text);
+function scoreEvidence(found, jd, weights = { skills: 50, keyword: 10, experience: 25, education: 15 }) {
+  const job = rubric(jd);
   const criteria = [];
   function add(group, label, fraction, excerpt, divisor = 1) {
     criteria.push({ group, label, fraction, evidence: excerpt || null, weight: weights[group] / divisor,
       outcome: !excerpt ? 'missing evidence' : fraction === 1 ? 'met' : 'below requirement' });
   }
   for (const [group, skills] of [['skills', job.required], ['keyword', job.optional]]) {
-    for (const skill of skills) add(group, skill, found.skills[skill] ? 1 : 0, found.skills[skill], skills.length);
+    for (const skill of skills) add(group, skill, found.skills[skill] ? 1 : 0, found.skills[skill] || found.negative?.[skill], skills.length);
   }
   if (job.years) add('experience', job.years + ' years experience', Math.min(1, (found.experience?.value || 0) / job.years), found.experience?.excerpt);
   if (job.degree) add('education', ['','Bachelor','Master','Doctorate'][job.degree], Number(found.education?.value >= job.degree), found.education?.excerpt);
   const denominator = criteria.reduce((n,c) => n+c.weight, 0);
   const breakdown = { skills: 0, keyword: 0, education: 0, experience: 0 };
-  for (const c of criteria) breakdown[c.group] += denominator ? 100*c.weight*c.fraction/denominator : 0;
+  for (const c of criteria) {
+    c.points = denominator ? 100*c.weight*c.fraction/denominator : 0;
+    breakdown[c.group] += c.points;
+  }
   const total = Math.round(Object.values(breakdown).reduce((a,b) => a+b, 0));
   const skills = [...job.required, ...job.optional];
   return { total, breakdown, criteria, applicable: denominator > 0, version: VERSION,
     matchedSkills: skills.filter(s => found.skills[s]), missingSkills: skills.filter(s => !found.skills[s]) };
 }
-module.exports = { scoreWithText, rubric, evidence, VERSION };
+function scoreWithText(parsed, text, jd, weights) { return scoreEvidence(evidence(text),jd,weights); }
+module.exports = { scoreEvidence, scoreWithText, rubric, evidence, VERSION };

@@ -222,7 +222,7 @@ export default function UploadPage() {
       });
     } catch (err) {
       console.error(err);
-      setJdError(err.message || 'Server screening failed. Please check your connection and Atlas configuration.');
+      setJdError(err.message || 'Server screening failed. Please check your connection to the API.');
       setProcessing(false);
     }
   }
@@ -267,7 +267,7 @@ export default function UploadPage() {
                 Drop files here or click to browse
               </p>
               <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>
-                PDF, DOC, DOCX · Max {MAX_SIZE_MB}MB per file
+                PDF, DOCX · Max {MAX_SIZE_MB}MB per file
               </p>
               <input
                 ref={fileInputRef}
@@ -397,11 +397,6 @@ export default function UploadPage() {
                       {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed
                     </p>
                   )}
-                  {processResult.parsed === 0 && (
-                    <p style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      Note: In demo mode, PDF binary files can't be parsed in browser. Check the Results page for demo candidates.
-                    </p>
-                  )}
                 </div>
               </div>
               <button
@@ -443,27 +438,6 @@ export default function UploadPage() {
           </div>
         )}
 
-        {/* Demo tip */}
-        <div
-          style={{
-            marginTop: 24,
-            padding: '10px 14px',
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border)',
-            borderRadius: 5,
-            fontSize: 11,
-            color: 'var(--text-3)',
-          }}
-        >
-          <strong style={{ color: 'var(--text-2)' }}>Demo tip:</strong> Click "Load demo JD" to populate the job description, then go to{' '}
-          <button
-            onClick={() => navigate('/results')}
-            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: 0, fontSize: 11 }}
-          >
-            Results
-          </button>{' '}
-          to see 6 pre-scored candidates.
-        </div>
       </div>
     </AppShell>
   );

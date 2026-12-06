@@ -15,7 +15,11 @@ async function mutateSession(id, owner, operation, extra = {}) {
 
 async function summarize(parent, tx) {
   const rows = await Candidate.find({ sessionId: parent._id }).sort({ score: -1, _id: 1 })
-    .select('score name status').session(tx).lean();
+    .select('score name status rank').session(tx).lean();
+  const ranks = rows.flatMap((row,i) => row.rank===i+1 ? [] : [{
+    updateOne:{filter:{_id:row._id},update:{$set:{rank:i+1}}}
+  }]);
+  if (ranks.length) await Candidate.bulkWrite(ranks,{session:tx});
   parent.resumeCount = rows.length;
   parent.shortlistedCount = rows.filter(c => c.status === 'shortlisted').length;
   parent.topCandidate = rows[0]?.name || '';

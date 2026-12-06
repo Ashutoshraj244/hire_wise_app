@@ -77,3 +77,24 @@ test('owned pipeline, document ingestion, consistent runs, review and cleanup', 
   await own('GET',record,404);
   await own('DELETE','/api/jobs/'+job._id,200);
 });
+
+test('expired processing lease recovers without an intermediate result', { skip: !process.env.TEST_DB_URI }, async()=>{
+  const mongoose=require('mongoose');
+  const db=await mongoose.createConnection(process.env.TEST_DB_URI).asPromise();
+  try {
+    const publicRequest=client();
+    const {token}=await publicRequest('POST','/api/auth/register',201,{name:'Recovery test',email:randomUUID()+'@example.test',password:randomUUID()});
+    const own=client(token);
+    const draft={title:'Recovery test',description:'Required: Java',key:randomUUID()};
+    const s=await own('POST','/api/screening/draft',200,draft);
+    assert.equal((await own('POST','/api/screening/draft',200,draft))._id,s._id);
+    const collection=db.collection('screeningsessions');
+    const parent={_id:new mongoose.Types.ObjectId(s._id)};
+    const simulated=await collection.updateOne(parent,{$set:{status:'processing',runToken:'interrupted-test-run',leaseUntil:new Date(Date.now()+60000)}});
+    assert.equal(simulated.matchedCount,1,'TEST_DB_URI must match the API test database');
+    await own('POST','/api/screening/'+s._id+'/run',409,{});
+    await collection.updateOne(parent,{$set:{leaseUntil:new Date(0)}});
+    const recovered=await own('POST','/api/screening/'+s._id+'/run',200,{});
+    assert.equal(recovered.session.status,'completed');
+  } finally {await db.close();}
+});

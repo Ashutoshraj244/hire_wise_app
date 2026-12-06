@@ -8,7 +8,8 @@ const resumeSchema = new mongoose.Schema(
     expiresAt: Date,
     fileName: { type: String, required: true },
     mimeType: String,
-    rawText: String,
+    rawText: String, // Legacy records only
+    signals: mongoose.Schema.Types.Mixed,
     parsed: {
       name: String,
       email: String,
