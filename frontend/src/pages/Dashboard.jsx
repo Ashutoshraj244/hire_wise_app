@@ -1,12 +1,12 @@
+import api from '../lib/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { Upload, Users, Star, Clock, ChevronRight, TrendingUp, AlertTriangle } from 'lucide-react';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Card, Badge, ScoreBadge, Button } from '../components/ui';
-import { SEED_SESSIONS, SEED_CANDIDATES } from '../data/seed';
 import { useAuth } from '../lib/auth';
-import api from '../lib/api';
+
 
 function StatCard({ label, value, sub, icon: Icon, accent }) {
   return (
@@ -41,97 +41,29 @@ function StatCard({ label, value, sub, icon: Icon, accent }) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { user, changeActiveSession } = useAuth();
+  const { user, changeActiveSession, sessions, sessionsError } = useAuth();
   
-  const [sessions, setSessions] = useState(() => {
-    try {
-      const cached = sessionStorage.getItem('hw_cache_sessions');
-      return cached ? JSON.parse(cached) : [];
-    } catch (_) {}
-    return [];
-  });
-  
-  const [candidates, setCandidates] = useState(() => {
-    try {
-      const cachedSessions = sessionStorage.getItem('hw_cache_sessions');
-      if (cachedSessions) {
-        const parsed = JSON.parse(cachedSessions);
-        if (parsed.length > 0) {
-          const cachedCands = sessionStorage.getItem(`hw_cache_candidates_${parsed[0]._id || parsed[0].id}`);
-          return cachedCands ? JSON.parse(cachedCands) : [];
-        }
-      }
-    } catch (_) {}
-    return [];
-  });
 
+  const [overview,setOverview] = useState({bands:{},top:null});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    async function fetchServerData() {
-      // Show loader only if we have NO cached sessions at all
-      const hasCache = sessionStorage.getItem('hw_cache_sessions');
-      if (!hasCache) {
-        setLoading(true);
-      }
-      setError('');
-      try {
-        const fetchedSessions = await api.get('/screening');
-        setSessions(fetchedSessions);
-        sessionStorage.setItem('hw_cache_sessions', JSON.stringify(fetchedSessions));
-        
-        if (fetchedSessions.length > 0) {
-          const latestSession = fetchedSessions[0];
-          const sId = latestSession._id || latestSession.id;
-          const res = await api.get(`/candidates/session/${sId}`);
-          if (res?.candidates) {
-            const normalized = res.candidates.map((c) => ({
-              id: c._id || c.id,
-              name: c.name,
-              email: c.email || '—',
-              phone: c.phone || '—',
-              experience: c.experience,
-              education: c.education,
-              skills: c.skills || [],
-              matchedSkills: c.matchedSkills || [],
-              missingSkills: c.missingSkills || [],
-              score: c.score,
-              scoreBreakdown: c.scoreBreakdown,
-              shortlisted: c.shortlisted,
-              status: c.status,
-              notes: c.notes || '',
-              resumeText: '',
-            }));
-            setCandidates(normalized);
-            sessionStorage.setItem(`hw_cache_candidates_${sId}`, JSON.stringify(normalized));
-          }
-        } else {
-          setCandidates([]);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!hasCache) {
-          setError('Could not connect to live backend API. Verify backend server is running and MONGO_URI is set.');
-        }
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchServerData();
-  }, []);
+    const controller = new AbortController();
+    setError('');
+    setOverview({bands:{},top:null});
+    if (!sessions.length) {setLoading(false); return;}
+    setLoading(true);
+    api.get('/screening/'+sessions[0]._id+'/overview',{signal:controller.signal})
+      .then(data => {if (!controller.signal.aborted) setOverview(data);})
+      .catch(() => {if (!controller.signal.aborted) setError('Could not load the latest screening results.');})
+      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+    return () => controller.abort();
+  }, [sessions]);
 
   const totalResumes = useMemo(() => sessions.reduce((sum, s) => sum + s.resumeCount, 0), [sessions]);
-  const shortlisted = useMemo(() => candidates.filter((c) => c.shortlisted).length, [candidates]);
-  
-  const topCandidate = useMemo(() => {
-    if (!candidates.length) return null;
-    return [...candidates].sort((a, b) => {
-      const aScore = a.scoreBreakdown?.total ?? a.score ?? 0;
-      const bScore = b.scoreBreakdown?.total ?? b.score ?? 0;
-      return bScore - aScore;
-    })[0];
-  }, [candidates]);
+  const shortlisted = sessions[0]?.shortlistedCount || 0;
+  const topCandidate = overview.top;
 
   const lastSession = sessions[0];
 
@@ -153,7 +85,7 @@ export default function Dashboard() {
       />
 
       <div style={{ padding: '20px 24px', animation: 'fadeIn 0.2s ease-out' }}>
-        {error && (
+        {(error || sessionsError) && (
           <div
             style={{
               padding: '10px 14px',
@@ -169,7 +101,7 @@ export default function Dashboard() {
             }}
           >
             <AlertTriangle size={14} />
-            <span>{error}</span>
+            <span>{error || sessionsError}</span>
           </div>
         )}
 
@@ -243,7 +175,7 @@ export default function Dashboard() {
                   <button
                     onClick={() => {
                       if (lastSession) changeActiveSession(lastSession._id || lastSession.id);
-                      navigate('/results');
+                      navigate('/results/' + lastSession._id);
                     }}
                     style={{
                       fontSize: 11,
@@ -270,9 +202,10 @@ export default function Dashboard() {
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {[
-                { label: '80–100 (Strong)', count: candidates.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) >= 80).length, color: 'var(--green)' },
-                { label: '65–79 (Good)', count: candidates.filter((c) => { const s = c.scoreBreakdown?.total ?? c.score ?? 0; return s >= 65 && s < 80; }).length, color: 'var(--orange)' },
-                { label: 'Below 65', count: candidates.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) < 65).length, color: 'var(--red)' },
+                { label: '75–100 (Strong)', count: overview.bands.strong || 0, color: 'var(--green)' },
+                { label: '65–74 (Good)', count: overview.bands.good || 0, color: 'var(--orange)' },
+                { label: 'Insufficient criteria', count: overview.bands.unknown || 0, color: 'var(--text-3)' },
+                { label: 'Below 65', count: overview.bands.low || 0, color: 'var(--red)' },
               ].map((row) => (
                 <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{ width: 8, height: 8, borderRadius: '50%', background: row.color, flexShrink: 0 }} />
@@ -334,7 +267,7 @@ export default function Dashboard() {
                       onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                       onClick={() => {
                         changeActiveSession(session._id || session.id);
-                        navigate('/results');
+                        navigate('/results/' + session._id);
                       }}
                     >
                       <td style={{ padding: '10px 12px', fontSize: 13, fontWeight: 500 }}>

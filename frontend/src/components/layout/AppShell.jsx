@@ -1,5 +1,6 @@
+import Modal from '../ui/Modal';
 import React, { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
   LayoutDashboard,
   Upload,
@@ -66,6 +67,7 @@ export default function AppShell({ children }) {
   } = useAuth();
   
   const navigate = useNavigate();
+  const {sessionId:routeSessionId} = useParams();
   const [pipelinesOpen, setPipelinesOpen] = useState(true);
   
   // Pipeline Creation States
@@ -119,42 +121,15 @@ export default function AppShell({ children }) {
     if (!newJobTitle.trim()) return;
     setCreating(true);
     try {
-      // 1. Create a placeholder job in Atlas
-      const job = await api.post('/jobs', {
-        title: newJobTitle.trim(),
-        company: user?.company || 'Acme Corp',
-        description: `${newJobTitle.trim()} — Job Description\n\nWe are looking for a skilled ${newJobTitle.trim()} to join our team.`,
+      const session = await api.post('/screening/draft', {
+        key:crypto.randomUUID(), title:newJobTitle.trim(), company:user?.company,
+        description:newJobTitle.trim()
       });
-      const jobId = job._id || job.id;
-
-      // 2. Bind a new Screening Session to it
-      const session = await api.post('/screening', { jobId });
-      const sessionId = session._id || session.id;
-
-      const newSessionRecord = {
-        _id: sessionId,
-        jobId: {
-          _id: jobId,
-          title: newJobTitle.trim(),
-          company: user?.company || 'Acme Corp',
-          description: `${newJobTitle.trim()} — Job Description\n\nWe are looking for a skilled ${newJobTitle.trim()} to join our team.`,
-        },
-        resumeCount: 0,
-        shortlistedCount: 0,
-        createdAt: new Date().toISOString(),
-        status: 'completed',
-        topScore: 0,
-        topCandidate: '—',
-      };
-
-      // 3. Register in SWR local storage cache + global state
-      const currentSessions = [newSessionRecord, ...sessions];
-      sessionStorage.setItem('hw_cache_sessions', JSON.stringify(currentSessions));
-      addNewSession(newSessionRecord);
-      
+      const sessionId = session._id;
+      addNewSession(session);
       setNewJobTitle('');
       setShowAddModal(false);
-      navigate('/results');
+      navigate('/results/' + sessionId);
     } catch (err) {
       console.error(err);
       alert('Failed to initialize screening session on server.');
@@ -163,8 +138,8 @@ export default function AppShell({ children }) {
     }
   }
 
-  function handleLogout() {
-    logout();
+  async function handleLogout() {
+    await logout();
     navigate('/login');
   }
 
@@ -298,7 +273,7 @@ export default function AppShell({ children }) {
               ) : (
                 sessions.map((session) => {
                   const sId = session._id || session.id;
-                  const isActive = activeSessionId === sId;
+                  const isActive = (routeSessionId || activeSessionId) === sId;
                   const title = session.jobTitle || session.jobId?.title || 'Unknown Role';
                   
                   return (
@@ -317,10 +292,6 @@ export default function AppShell({ children }) {
                         cursor: 'pointer',
                         transition: 'background 0.1s',
                       }}
-                      onClick={() => {
-                        changeActiveSession(sId);
-                        navigate('/results');
-                      }}
                       onMouseEnter={(e) => {
                         if (!isActive) e.currentTarget.style.background = 'var(--bg-subtle)';
                         const btn = e.currentTarget.querySelector('.delete-btn');
@@ -332,7 +303,7 @@ export default function AppShell({ children }) {
                         if (btn) btn.style.opacity = '0';
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                      <button type="button" aria-current={isActive ? 'page' : undefined} onClick={() => {changeActiveSession(sId); navigate('/results/'+sId);}} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
                         <Folder size={12} color={isActive ? 'var(--accent)' : 'var(--text-3)'} />
                         <span
                           style={{
@@ -345,7 +316,7 @@ export default function AppShell({ children }) {
                         >
                           {title}
                         </span>
-                      </div>
+                      </button>
                       
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6 }}>
                         <span
@@ -360,10 +331,10 @@ export default function AppShell({ children }) {
                         
                         <button
                           className="delete-btn"
-                          onClick={(e) => {
+                          onClick={async (e) => {
                             e.stopPropagation();
-                            if (window.confirm(`Are you sure you want to close the "${title}" pipeline?`)) {
-                              deleteSession(sId);
+                            if (window.confirm(`Delete the "${title}" pipeline and its candidates and resumes?`)) {
+                              if (await deleteSession(sId) && window.location.pathname.replace(/\/$/, '') === '/results/' + sId) navigate('/dashboard', {replace:true});
                             }
                           }}
                           style={{
@@ -377,7 +348,7 @@ export default function AppShell({ children }) {
                             display: 'flex',
                             alignItems: 'center',
                           }}
-                          title="Close pipeline"
+                          title="Delete pipeline"
                         >
                           <Trash2 size={11} />
                         </button>
@@ -500,6 +471,7 @@ export default function AppShell({ children }) {
 
       {/* Add Pipeline Modal */}
       {showAddModal && (
+        <Modal label="New pipeline" onDismiss={()=>!creating && setShowAddModal(false)}>
         <div
           style={{
             position: 'fixed',
@@ -592,6 +564,7 @@ export default function AppShell({ children }) {
             </form>
           </div>
         </div>
+        </Modal>
       )}
     </div>
   );

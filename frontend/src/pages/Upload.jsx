@@ -3,12 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { Upload, X, FileText, AlertCircle, CheckCircle2, ChevronRight, Loader2 } from 'lucide-react';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Button, Card } from '../components/ui';
-import { scoreResume, parseResumeName, parseResumeEmail, parseResumePhone, parseExperience, parseProjects } from '../lib/scorer';
 import { DEMO_JD } from '../data/seed';
 import { useAuth } from '../lib/auth';
 import api from '../lib/api';
 
-const ACCEPTED = ['.pdf', '.doc', '.docx'];
+const ACCEPTED = ['.pdf', '.docx'];
 const MAX_SIZE_MB = 5;
 
 function FileRow({ file, status, onRemove }) {
@@ -51,9 +50,9 @@ function FileRow({ file, status, onRemove }) {
         </p>
       </div>
       {status === 'error' && <AlertCircle size={13} color="var(--red)" />}
-      {status === 'ready' && (
+      {(
         <button
-          onClick={() => onRemove(file.name)}
+          aria-label={'Remove '+file.name} onClick={() => onRemove(file)}
           style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--text-3)' }}
         >
           <X size={13} />
@@ -86,7 +85,7 @@ export default function UploadPage() {
   const navigate = useNavigate();
   const { addNewSession } = useAuth();
   const [files, setFiles] = useState([]);
-  const [fileErrors, setFileErrors] = useState({});
+
   const [jdText, setJdText] = useState('');
   const [jdError, setJdError] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -94,6 +93,7 @@ export default function UploadPage() {
   const [processing, setProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState(0); // 0–4
   const [processResult, setProcessResult] = useState(null);
+
   const fileInputRef = useRef();
   const jdFileInputRef = useRef();
   const [parsingJd, setParsingJd] = useState(false);
@@ -106,19 +106,12 @@ export default function UploadPage() {
   }
 
   function addFiles(incoming) {
-    const newErrors = {};
-    const valid = [];
-    incoming.forEach((f) => {
-      const err = validateFile(f);
-      if (err) {
-        newErrors[f.name] = err;
-        valid.push({ file: f, status: 'error' });
-      } else if (!files.find((x) => x.file.name === f.name)) {
-        valid.push({ file: f, status: 'ready' });
-      }
+    if (files.length + incoming.length > 20) { setJdError('Choose up to 20 files per batch.'); return; }
+    const added = incoming.map(file => {
+      const error = validateFile(file);
+      return {id:crypto.randomUUID(),file,error,status:error ? 'error' : 'ready'};
     });
-    setFileErrors((prev) => ({ ...prev, ...newErrors }));
-    setFiles((prev) => [...prev, ...valid]);
+    setFiles(prev => [...prev,...added]);
   }
 
   function handleDrop(e) {
@@ -132,13 +125,9 @@ export default function UploadPage() {
     e.target.value = '';
   }
 
-  function removeFile(name) {
-    setFiles((prev) => prev.filter((f) => f.file.name !== name));
-    setFileErrors((prev) => {
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+  function removeFile(file) {
+    setFiles((prev) => prev.filter((f) => f.file !== file));
+
   }
 
   async function handleJdFileInput(e) {
@@ -182,15 +171,15 @@ export default function UploadPage() {
     try {
       setProcessingStep(1); // "Parsing uploaded files"
 
-      const job = await api.post('/jobs', {
-        title: jdText.split('\n')[0].split('—')[0].trim().slice(0, 40) || 'Screened Frontend Engineer',
-        company: 'Acme Corp',
-        description: jdText,
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jdText));
+      const storageKey = 'hw_import_' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+      const key = sessionStorage.getItem(storageKey) || crypto.randomUUID();
+      sessionStorage.setItem(storageKey,key);
+      const session = await api.post('/screening/draft', {
+        key, description:jdText, title:jdText.trim().split('\n')[0].slice(0,100)
       });
-      const jobId = job._id || job.id;
-
-      const session = await api.post('/screening', { jobId });
-      const sessionId = session._id || session.id;
+      const sessionId = session._id;
+      const job = session.jobId;
 
       setProcessingStep(2); // "Extracting skills and experience"
 
@@ -206,63 +195,28 @@ export default function UploadPage() {
         },
       });
 
+      const outcomes = new Map(validFiles.map((entry,i) => [entry.id,uploadRes.results[i]]));
+      setFiles(prev => prev.map(entry => {
+        const outcome = outcomes.get(entry.id);
+        return outcome && !outcome.ok ? {...entry,status:'error',error:entry.file.name+' — '+outcome.error} : entry;
+      }));
+      if (!uploadRes.uploaded) throw new Error(uploadRes.results.map(r=>r.error).join('; '));
       setProcessingStep(3); // "Scoring against job description"
       setProcessingStep(4); // "Ranking candidates"
 
       const runRes = await api.post(`/screening/${sessionId}/run`, { jdText });
       setProcessingStep(5);
 
-      const normalizedCandidates = (runRes.candidates || []).map((c) => ({
-        id: c._id || c.id,
-        name: c.name,
-        email: c.email || '—',
-        phone: c.phone || '—',
-        experience: c.experience,
-        education: c.education,
-        skills: c.skills || [],
-        matchedSkills: c.matchedSkills || [],
-        missingSkills: c.missingSkills || [],
-        score: c.score,
-        scoreBreakdown: c.scoreBreakdown,
-        shortlisted: c.shortlisted,
-        status: c.status,
-        notes: c.notes || '',
-        resumeText: '',
-      }));
-
-      const newSessionFromServer = {
-        _id: sessionId,
-        jobId: {
-          title: jdText.split('\n')[0].split('—')[0].trim().slice(0, 40) || 'Screened Frontend Engineer',
-          company: 'Acme Corp',
-        },
-        resumeCount: normalizedCandidates.length,
-        shortlistedCount: normalizedCandidates.filter((c) => c.shortlisted).length,
-        createdAt: new Date().toISOString(),
-        status: 'completed',
-        topScore: normalizedCandidates[0]?.score || 0,
-        topCandidate: normalizedCandidates[0]?.name || '—',
-      };
-
-      // Populate Client-Side SWR Cache immediately so candidates render instantly
-      sessionStorage.setItem(`hw_cache_candidates_${sessionId}`, JSON.stringify(normalizedCandidates));
-
-      addNewSession(newSessionFromServer);
-
-      sessionStorage.setItem('hw_results', JSON.stringify({
-        candidates: normalizedCandidates,
-        jd: jdText,
-        sessionId,
-      }));
-
+      sessionStorage.removeItem(storageKey);
+      addNewSession({ ...runRes.session, jobId:job });
       setProcessing(false);
       setProcessResult({
-        parsed: uploadRes.uploaded || normalizedCandidates.length,
+        parsed: uploadRes.uploaded,
         failed: uploadRes.failed || 0,
       });
     } catch (err) {
       console.error(err);
-      setJdError(err.message || 'Server screening failed. Please check your connection and Atlas configuration.');
+      setJdError(err.message || 'Server screening failed. Please check your connection to the API.');
       setProcessing(false);
     }
   }
@@ -290,6 +244,8 @@ export default function UploadPage() {
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
+              role="button" tabIndex={0} aria-label="Choose resumes"
+              onKeyDown={e => { if (['Enter',' '].includes(e.key)) { e.preventDefault(); fileInputRef.current?.click(); } }}
               onClick={() => fileInputRef.current?.click()}
               style={{
                 border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border-strong)'}`,
@@ -307,13 +263,13 @@ export default function UploadPage() {
                 Drop files here or click to browse
               </p>
               <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>
-                PDF, DOC, DOCX · Max {MAX_SIZE_MB}MB per file
+                PDF, DOCX · Max {MAX_SIZE_MB}MB per file
               </p>
               <input
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.doc,.docx"
+                accept=".pdf,.docx"
                 style={{ display: 'none' }}
                 onChange={handleFileInput}
               />
@@ -322,8 +278,8 @@ export default function UploadPage() {
             {/* File list */}
             {files.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 12 }}>
-                {files.map(({ file, status }) => (
-                  <FileRow key={file.name} file={file} status={status} onRemove={removeFile} />
+                {files.map(({ file, status, id }) => (
+                  <FileRow key={id} file={file} status={status} onRemove={removeFile} />
                 ))}
               </div>
             )}
@@ -337,10 +293,10 @@ export default function UploadPage() {
             )}
 
             {/* Error list */}
-            {Object.values(fileErrors).length > 0 && (
+            {files.some(f => f.error) && (
               <div style={{ marginTop: 6 }}>
-                {Object.values(fileErrors).map((e) => (
-                  <p key={e} style={{ fontSize: 11, color: 'var(--red)' }}>{e}</p>
+                {files.filter(f => f.error).map((f) => (
+                  <p key={f.id} style={{ fontSize: 11, color: 'var(--red)' }}>{f.error}</p>
                 ))}
               </div>
             )}
@@ -364,7 +320,7 @@ export default function UploadPage() {
                 <input
                   ref={jdFileInputRef}
                   type="file"
-                  accept=".pdf,.doc,.docx"
+                  accept=".pdf,.docx"
                   style={{ display: 'none' }}
                   onChange={handleJdFileInput}
                 />
@@ -434,12 +390,7 @@ export default function UploadPage() {
                   </p>
                   {processResult.failed > 0 && (
                     <p style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed (binary PDF — use text-based PDF)
-                    </p>
-                  )}
-                  {processResult.parsed === 0 && (
-                    <p style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      Note: In demo mode, PDF binary files can't be parsed in browser. Check the Results page for demo candidates.
+                      {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed
                     </p>
                   )}
                 </div>
@@ -483,27 +434,6 @@ export default function UploadPage() {
           </div>
         )}
 
-        {/* Demo tip */}
-        <div
-          style={{
-            marginTop: 24,
-            padding: '10px 14px',
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border)',
-            borderRadius: 5,
-            fontSize: 11,
-            color: 'var(--text-3)',
-          }}
-        >
-          <strong style={{ color: 'var(--text-2)' }}>Demo tip:</strong> Click "Load demo JD" to populate the job description, then go to{' '}
-          <button
-            onClick={() => navigate('/results')}
-            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: 0, fontSize: 11 }}
-          >
-            Results
-          </button>{' '}
-          to see 6 pre-scored candidates.
-        </div>
       </div>
     </AppShell>
   );

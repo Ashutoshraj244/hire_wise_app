@@ -1,0 +1,26 @@
+[
+  {"split":"development","role":"Web UI","jd":"Required: JavaScript and React\nOptional: TypeScript","profiles":[
+    ["W1","Built React.js views with JS and TS.",["react","javascript","typescript"],3],
+    ["W2","Implemented reusable React components.",["react"],2],
+    ["W3","Java platform engineer. Wrote services.",["java"],0],
+    ["W4","Designed layouts with CSS.",["css"],0],
+    ["W5","Developed JavaScript apps in Angular.",["javascript","angular"],1]]},
+  {"split":"evaluation","role":"Infrastructure","jd":"Required: Kubernetes and PostgreSQL\nOptional: Terraform","profiles":[
+    ["I1","Operated k8s clusters.\nTuned Postgres and maintained Terraform modules.",["kubernetes","postgresql","terraform"],3],
+    ["I2","Maintained PostgreSQL replicas and backups.",["postgresql"],2],
+    ["I3","Used SQL for payroll reports.",["sql","payroll"],0],
+    ["I4","Studied Terraform configuration.",["terraform"],1],
+    ["I5","Set digital goals for sales teams.",[],0]]},
+  {"split":"evaluation","role":"Accounts","jd":"Required: reconciliation and Excel\nOptional: bookkeeping","profiles":[
+    ["A1","Completed reconciliations in Microsoft Excel.\nHandled bookkeeping.",["reconciliation","excel","bookkeeping"],3],
+    ["A2","Maintained Excel pivot tables for accounts.",["excel"],2],
+    ["A3","Bookkeeping assistant handling receipts.",["bookkeeping"],1],
+    ["A4","Excellent communication and reliable delivery.",[],0],
+    ["A5","No experience with Excel. Provided payroll support.",["payroll"],0]]},
+  {"split":"evaluation","role":"Java services","jd":"Required: Java and SQL\n3 years experience\nPreferred: Spring","profiles":[
+    ["J1","Built Java and SQL services with Spring.\n4 years professional experience.",["java","sql","spring"],3],
+    ["J2","Built Java services. 2 years experience.",["java"],2],
+    ["J3","JavaScript UI developer.\n6 years experience.",["javascript"],0],
+    ["J4","Tuned SQL reports. Experience duration undisclosed.",["sql"],1],
+    ["J5","Spring semester teaching history.",[],0]]}
+]

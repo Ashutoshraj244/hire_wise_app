@@ -1,12 +1,13 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { loadCandidates } from '../lib/candidates';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useNavigate, useLocation, useParams, Navigate } from 'react-router-dom';
 import {
   Search, Download, SlidersHorizontal, Star,
   ChevronUp, ChevronDown, ChevronsUpDown, X, AlertTriangle,
   UserPlus, Edit3, Plus, Loader2, CheckCircle2, Sliders, Sparkles
 } from 'lucide-react';
 import Papa from 'papaparse';
-import * as XLSX from 'xlsx';
+import Modal from '../components/ui/Modal';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
 import { Button, Badge, ScoreBadge, ScoreBar, EmptyState, Card, Input } from '../components/ui';
 import CandidateDrawer from '../components/screening/CandidateDrawer';
@@ -38,32 +39,32 @@ function StatusBadge({ status, shortlisted }) {
 }
 
 export default function Results() {
+  const { activeSessionId } = useAuth();
+  const { sessionId } = useParams();
+  if (!sessionId && activeSessionId) return <Navigate replace to={'/results/' + activeSessionId} />;
+  return <SessionResults key={sessionId} activeSessionId={sessionId} />;
+}
+function SessionResults({ activeSessionId }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { activeSessionId } = useAuth();
+  const {refreshSessions} = useAuth();
 
-  const [candidates, setCandidates] = useState(() => {
-    try {
-      if (activeSessionId) {
-        const cached = sessionStorage.getItem(`hw_cache_candidates_${activeSessionId}`);
-        return cached ? JSON.parse(cached) : [];
-      }
-    } catch (_) {}
-    return [];
-  });
+  const [counts,setCounts] = useState({total:0,sessionTotal:0,shortlistedCount:0});
+  const [revision,setRevision] = useState(0);
+  const [candidates, setCandidates] = useState([]);
 
   // Add Candidate Modal States
   const [showAddModal, setShowAddModal] = useState(false);
   const [candName, setCandName] = useState('');
   const [candEmail, setCandEmail] = useState('');
   const [candPhone, setCandPhone] = useState('');
-  const [candScore, setCandScore] = useState(70);
-  const [candExp, setCandExp] = useState(0);
+  const [candExp, setCandExp] = useState('');
   const [candEdu, setCandEdu] = useState('');
   const [candSkills, setCandSkills] = useState('');
   const [candCollege, setCandCollege] = useState('');
   const [candCompany, setCandCompany] = useState('');
   const [candRole, setCandRole] = useState('');
+  const creationKey = useRef(null);
   const [candSaving, setCandSaving] = useState(false);
   const [attachedResumeId, setAttachedResumeId] = useState(null);
   const [attachedResumeName, setAttachedResumeName] = useState('');
@@ -135,57 +136,9 @@ export default function Results() {
     e.preventDefault();
     setWeightsSaving(true);
     try {
-      await api.patch(`/screening/${activeSessionId}/weights`, { weights });
-      
-      let currentJd = jdContent;
-      if (!currentJd) {
-        const session = await api.get(`/screening/${activeSessionId}`);
-        currentJd = session.jobId?.description || '';
-      }
-      
-      const runRes = await api.post(`/screening/${activeSessionId}/run`, {
-        jdText: currentJd.trim()
-      });
-
-      if (runRes && runRes.candidates) {
-        const normalized = runRes.candidates.map((c) => ({
-          id: c._id || c.id,
-          name: c.name,
-          email: c.email || '—',
-          phone: c.phone || '—',
-          experience: c.experience,
-          education: c.education,
-          skills: c.skills || [],
-          matchedSkills: c.matchedSkills || [],
-          missingSkills: c.missingSkills || [],
-          score: c.score,
-          scoreBreakdown: c.scoreBreakdown,
-          shortlisted: c.shortlisted,
-          status: c.status,
-          notes: c.notes || '',
-          resumeText: '',
-        }));
-        
-        normalized.sort((a, b) => b.score - a.score);
-        setCandidates(normalized);
-        sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(normalized));
-
-        try {
-          const cachedSessions = sessionStorage.getItem('hw_cache_sessions');
-          if (cachedSessions) {
-            const parsed = JSON.parse(cachedSessions);
-            const idx = parsed.findIndex(s => s._id === activeSessionId || s.id === activeSessionId);
-            if (idx !== -1) {
-              parsed[idx].shortlistedCount = normalized.filter(c => c.shortlisted).length;
-              if (normalized[0]) {
-                parsed[idx].topScore = normalized[0].score;
-                parsed[idx].topCandidate = normalized[0].name;
-              }
-              sessionStorage.setItem('hw_cache_sessions', JSON.stringify(parsed));
-            }
-          }
-        } catch (_) {}
-      }
+      await api.post(`/screening/${activeSessionId}/run`, {weights});
+      refreshSessions();
+      setRevision(n=>n+1);
 
       setShowWeightsModal(false);
     } catch (err) {
@@ -216,18 +169,15 @@ export default function Results() {
         setAttachedResumeName(file.name);
 
         const info = res.parsed;
-        if (info.name) setCandName(info.name);
-        if (info.email) setCandEmail(info.email);
-        if (info.phone) setCandPhone(info.phone);
-        if (info.experience) setCandExp(info.experience);
-        if (info.education) setCandEdu(info.education);
-        if (info.college) setCandCollege(info.college);
-        if (info.recentCompany) setCandCompany(info.recentCompany);
-        if (info.recentRole) setCandRole(info.recentRole);
-        if (info.skills && info.skills.length > 0) {
-          setCandSkills(info.skills.join(', '));
-        }
-        setCandScore(75); // Premium preset start score
+        setCandName(info.name ?? '');
+        setCandEmail(info.email ?? '');
+        setCandPhone(info.phone ?? '');
+        setCandExp(info.experience ?? '');
+        setCandEdu(info.education ?? '');
+        setCandCollege(info.college ?? '');
+        setCandCompany(info.recentCompany ?? '');
+        setCandRole(info.recentRole ?? '');
+        setCandSkills((info.skills || []).join(', '));
       }
     } catch (err) {
       console.error(err);
@@ -238,9 +188,28 @@ export default function Results() {
     }
   }
 
+  function clearCandidateForm() {
+      creationKey.current = null;
+      // Reset
+      setCandName('');
+      setCandEmail('');
+      setCandPhone('');
+      setCandExp('');
+      setCandEdu('');
+      setCandSkills('');
+      setCandCollege('');
+      setCandCompany('');
+      setCandRole('');
+      setAttachedResumeId(null);
+      setAttachedResumeName('');
+  }
+  function cancelCandidate() {
+    clearCandidateForm();
+    setShowAddModal(false);
+  }
   async function handleAddCandidate(e) {
     e.preventDefault();
-    if (!candName.trim() || candScore === '') return;
+    if (!candName.trim()) return;
     setCandSaving(true);
     try {
       const payload = {
@@ -249,75 +218,22 @@ export default function Results() {
         name: candName.trim(),
         email: candEmail.trim() || undefined,
         phone: candPhone.trim() || undefined,
-        skills: candSkills.trim() || undefined,
-        experience: Number(candExp) || 0,
-        education: candEdu.trim() || undefined,
+        skills: candSkills.trim(),
+        experience: candExp === '' ? null : Number(candExp),
+        education: candEdu.trim(),
         college: candCollege.trim() || undefined,
         recentCompany: candCompany.trim() || undefined,
         recentRole: candRole.trim() || undefined,
-        score: Number(candScore) || 0,
       };
 
-      const newCand = await api.post('/candidates', payload);
+      const fingerprint = JSON.stringify(payload);
+      if (creationKey.current?.fingerprint !== fingerprint) creationKey.current = {fingerprint,key:crypto.randomUUID()};
+      await api.post('/candidates', {...payload,clientKey:creationKey.current.key});
+      refreshSessions();
       
-      const updatedList = [...candidates, {
-        id: newCand._id || newCand.id,
-        name: newCand.name,
-        email: newCand.email || '—',
-        phone: newCand.phone || '—',
-        experience: newCand.experience,
-        education: newCand.education,
-        college: newCand.college || '—',
-        recentCompany: newCand.recentCompany || '—',
-        recentRole: newCand.recentRole || '—',
-        skills: newCand.skills || [],
-        matchedSkills: newCand.matchedSkills || [],
-        missingSkills: newCand.missingSkills || [],
-        score: newCand.score,
-        scoreBreakdown: newCand.scoreBreakdown,
-        shortlisted: newCand.shortlisted,
-        status: newCand.status,
-        notes: newCand.notes || '',
-        resumeText: '',
-      }];
-
-      updatedList.sort((a, b) => b.score - a.score);
-      
-      // Update local storage and context sessions list to synchronize candidate counts!
-      try {
-        const cachedSessions = sessionStorage.getItem('hw_cache_sessions');
-        if (cachedSessions) {
-          const parsed = JSON.parse(cachedSessions);
-          const idx = parsed.findIndex(s => s._id === activeSessionId || s.id === activeSessionId);
-          if (idx !== -1) {
-            parsed[idx].resumeCount = updatedList.length;
-            parsed[idx].shortlistedCount = updatedList.filter(c => c.shortlisted).length;
-            if (updatedList[0]) {
-              parsed[idx].topScore = updatedList[0].score;
-              parsed[idx].topCandidate = updatedList[0].name;
-            }
-            sessionStorage.setItem('hw_cache_sessions', JSON.stringify(parsed));
-          }
-        }
-      } catch (_) {}
-
-      setCandidates(updatedList);
-      sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(updatedList));
-
-      // Reset
-      setCandName('');
-      setCandEmail('');
-      setCandPhone('');
-      setCandScore(70);
-      setCandExp(0);
-      setCandEdu('');
-      setCandSkills('');
-      setCandCollege('');
-      setCandCompany('');
-      setCandRole('');
-      setAttachedResumeId(null);
-      setAttachedResumeName('');
+      clearCandidateForm();
       setShowAddModal(false);
+      setRevision(n=>n+1);
     } catch (err) {
       console.error(err);
       alert('Failed to manually inject candidate on server.');
@@ -348,62 +264,11 @@ export default function Results() {
     if (!jdContent.trim()) return;
     setJdSaving(true);
     try {
-      const session = await api.get(`/screening/${activeSessionId}`);
-      const jobId = session.jobId?._id || session.jobId?.id;
-      if (!jobId) throw new Error('No job associated with this session.');
-
-      // 1. PATCH the Job details
-      await api.patch(`/jobs/${jobId}`, {
-        title: jobTitle.trim(),
-        description: jdContent.trim()
+      await api.post(`/screening/${activeSessionId}/run`, {
+        jobChanges:{title:jobTitle.trim(), description:jdContent.trim()}
       });
-
-      // 2. Re-run scoring against the new JD text
-      const runRes = await api.post(`/screening/${activeSessionId}/run`, {
-        jdText: jdContent.trim()
-      });
-
-      if (runRes && runRes.candidates) {
-        const normalized = runRes.candidates.map((c) => ({
-          id: c._id || c.id,
-          name: c.name,
-          email: c.email || '—',
-          phone: c.phone || '—',
-          experience: c.experience,
-          education: c.education,
-          skills: c.skills || [],
-          matchedSkills: c.matchedSkills || [],
-          missingSkills: c.missingSkills || [],
-          score: c.score,
-          scoreBreakdown: c.scoreBreakdown,
-          shortlisted: c.shortlisted,
-          status: c.status,
-          notes: c.notes || '',
-          resumeText: '',
-        }));
-        
-        // Re-sort by score and set rank
-        normalized.sort((a, b) => b.score - a.score);
-        setCandidates(normalized);
-        sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(normalized));
-
-        // Sync main session counts
-        try {
-          const cachedSessions = sessionStorage.getItem('hw_cache_sessions');
-          if (cachedSessions) {
-            const parsed = JSON.parse(cachedSessions);
-            const idx = parsed.findIndex(s => s._id === activeSessionId || s.id === activeSessionId);
-            if (idx !== -1) {
-              parsed[idx].shortlistedCount = normalized.filter(c => c.shortlisted).length;
-              if (normalized[0]) {
-                parsed[idx].topScore = normalized[0].score;
-                parsed[idx].topCandidate = normalized[0].name;
-              }
-              sessionStorage.setItem('hw_cache_sessions', JSON.stringify(parsed));
-            }
-          }
-        } catch (_) {}
-      }
+      refreshSessions();
+      setRevision(n=>n+1);
 
       setShowJdModal(false);
     } catch (err) {
@@ -421,12 +286,23 @@ export default function Results() {
   const [sort, setSort] = useState({ col: 'score', dir: 'desc' });
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState(null);
+  const [detail,setDetail] = useState(null);
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    api.get('/candidates/'+selectedId,{signal:controller.signal})
+      .then(row => { if (!controller.signal.aborted) setDetail(row); })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    return () => controller.abort();
+  },[selectedId]);
   const selected = selectedId ? candidates.find((c) => c.id === selectedId) || null : null;
   const [showFilterBar, setShowFilterBar] = useState(false);
   const [minScore, setMinScore] = useState(0);
 
   const debouncedSearch = useDebounce(search, 200);
 
+  const filters = useMemo(() => ({filter, minScore, sortBy:sort.col, order:sort.dir, search:debouncedSearch.trim()}),
+    [filter,minScore,sort,debouncedSearch]);
   useEffect(() => {
     if (!activeSessionId) {
       setError('No active screening session selected. Go to Dashboard or Screen Resumes page.');
@@ -434,58 +310,20 @@ export default function Results() {
       return;
     }
 
-    // Attempt to seed from local SWR cache immediately for zero-latency rendering
-    try {
-      const cached = sessionStorage.getItem(`hw_cache_candidates_${activeSessionId}`);
-      if (cached) {
-        setCandidates(JSON.parse(cached));
-      }
-    } catch (_) {}
-
-    async function fetchCandidates() {
-      // Only show full loader if there is no cached candidate data
-      const hasCache = sessionStorage.getItem(`hw_cache_candidates_${activeSessionId}`);
-      if (!hasCache) {
-        setLoading(true);
-      }
-      setError('');
-      try {
-        const res = await api.get(`/candidates/session/${activeSessionId}`);
-        if (res?.candidates) {
-          const normalized = res.candidates.map((c) => ({
-            id: c._id || c.id,
-            name: c.name,
-            email: c.email || '—',
-            phone: c.phone || '—',
-            experience: c.experience,
-            education: c.education,
-            skills: c.skills || [],
-            matchedSkills: c.matchedSkills || [],
-            missingSkills: c.missingSkills || [],
-            score: c.score,
-            scoreBreakdown: c.scoreBreakdown,
-            shortlisted: c.shortlisted,
-            status: c.status,
-            notes: c.notes || '',
-            resumeText: '',
-          }));
-          setCandidates(normalized);
-          sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(normalized));
-        } else {
-          setCandidates([]);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!hasCache) {
-          setError('Could not load candidates from Server. Check backend API.');
-        }
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchCandidates();
-  }, [activeSessionId, location.state]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    api.get('/candidates/session/'+activeSessionId,{signal:controller.signal,params:{...filters,page,limit:PAGE_SIZE,view:'table'}})
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setCounts({total:result.total,sessionTotal:result.sessionTotal,shortlistedCount:result.shortlistedCount});
+        setCandidates(result.candidates.map(c=>({...c,id:c._id})));
+        if (page > Math.max(1,result.pages)) setPage(Math.max(1,result.pages));
+      })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [activeSessionId, location.state, filters, page, revision]);
 
   function toggleSort(col) {
     setSort((prev) =>
@@ -496,60 +334,17 @@ export default function Results() {
     setPage(1);
   }
 
-  const filtered = useMemo(() => {
-    let rows = [...candidates];
-
-    if (debouncedSearch) {
-      const q = debouncedSearch.toLowerCase();
-      rows = rows.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.email?.toLowerCase().includes(q) ||
-          c.skills?.some((s) => s.toLowerCase().includes(q))
-      );
-    }
-
-    if (filter === 'shortlisted') rows = rows.filter((c) => c.shortlisted);
-    else if (filter === 'rejected') rows = rows.filter((c) => c.status === 'rejected');
-    else if (filter === 'reviewing') rows = rows.filter((c) => !c.shortlisted && c.status !== 'rejected');
-
-    if (minScore > 0) {
-      rows = rows.filter((c) => (c.scoreBreakdown?.total ?? c.score ?? 0) >= minScore);
-    }
-
-    rows.sort((a, b) => {
-      let av, bv;
-      if (sort.col === 'score') {
-        av = a.scoreBreakdown?.total ?? a.score ?? 0;
-        bv = b.scoreBreakdown?.total ?? b.score ?? 0;
-      } else if (sort.col === 'name') {
-        av = a.name;
-        bv = b.name;
-      } else if (sort.col === 'experience') {
-        av = a.experience || 0;
-        bv = b.experience || 0;
-      } else {
-        av = a[sort.col] || '';
-        bv = b[sort.col] || '';
-      }
-      if (av < bv) return sort.dir === 'asc' ? -1 : 1;
-      if (av > bv) return sort.dir === 'asc' ? 1 : -1;
-      return 0;
-    });
-
-    return rows;
-  }, [candidates, debouncedSearch, filter, sort, minScore]);
-
-  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
-  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.ceil(counts.total/PAGE_SIZE);
+  const pageRows = candidates;
 
   function toggleShortlist(id) {
     async function patchShortlist() {
       try {
-        const res = await api.patch(`/candidates/${id}/shortlist`);
+        const res = await api.patch(`/candidates/${id}/status`, { status: candidates.find(c=>c.id===id)?.shortlisted ? "reviewing" : "shortlisted" });
+        refreshSessions();
+        setRevision(n=>n+1);
         setCandidates((prev) => {
           const updated = prev.map((c) => c.id === id ? { ...c, shortlisted: res.shortlisted, status: res.status } : c);
-          sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(updated));
           return updated;
         });
       } catch (err) {
@@ -567,9 +362,10 @@ export default function Results() {
     async function patchStatus() {
       try {
         const res = await api.patch(`/candidates/${id}/status`, { status: newStatus });
+        refreshSessions();
+        setRevision(n=>n+1);
         setCandidates((prev) => {
           const updated = prev.map((c) => c.id === id ? { ...c, status: res.status, shortlisted: res.shortlisted } : c);
-          sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(updated));
           return updated;
         });
       } catch (err) {
@@ -586,23 +382,24 @@ export default function Results() {
         const res = await api.patch(`/candidates/${id}/notes`, { notes: note });
         setCandidates((prev) => {
           const updated = prev.map((c) => c.id === id ? { ...c, notes: res.notes } : c);
-          sessionStorage.setItem(`hw_cache_candidates_${activeSessionId}`, JSON.stringify(updated));
           return updated;
         });
       } catch (err) {
         console.error(err);
         alert('Failed to save note on server.');
+        return false;
       }
     }
-    patchNote();
+    return patchNote();
   }
   function openDrawer(candidate) {
     setSelectedId(candidate.id);
   }
 
-  function exportCSV() {
-    const rows = buildExportRows();
-    const csv = Papa.unparse(rows);
+  async function exportCSV() {
+    const rows = await buildExportRows();
+    if (!rows.length) return;
+    const csv = Papa.unparse(rows, { escapeFormulae: /^(?:\s*[=+@-]|[\t\r])/ });
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -612,29 +409,28 @@ export default function Results() {
     URL.revokeObjectURL(url);
   }
 
-  function exportExcel() {
-    const rows = buildExportRows();
-    const ws = XLSX.utils.json_to_sheet(rows);
-    // Column widths
-    ws['!cols'] = [
-      { wch: 5 }, { wch: 22 }, { wch: 28 }, { wch: 7 },
-      { wch: 10 }, { wch: 18 }, { wch: 40 }, { wch: 30 },
-      { wch: 11 }, { wch: 11 }, { wch: 30 },
-    ];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Candidates');
-    XLSX.writeFile(wb, `candidates-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  async function exportExcel() {
+    const rows = await buildExportRows();
+    if (!rows.length) return;
+    try {
+      const { default: writeExcel } = await import('write-excel-file/browser');
+      const data = [Object.keys(rows[0]), ...rows.map(row => Object.values(row))]
+        .map(row => row.map(value => ({ type: typeof value === 'number' ? Number : String, value })));
+      await writeExcel(data).toFile('candidates.xlsx');
+    } catch (err) { setError('Excel export failed: ' + err.message); }
   }
-
-  function buildExportRows() {
-    return filtered.map((c, i) => ({
-      Rank: i + 1,
+  async function buildExportRows() {
+    let rows;
+    try { rows = await loadCandidates(activeSessionId,undefined,'table',filters); }
+    catch (err) { setError(err.message); return []; }
+    return rows.map((c, i) => ({
+      Rank: c.rank ?? i + 1,
       Name: c.name,
       Email: c.email || '',
       Score: c.scoreBreakdown?.total ?? c.score ?? '',
-      Experience: c.experience ? `${c.experience}y` : '',
+      Experience: c.experience != null ? `${c.experience}y` : '',
       Education: c.education || '',
-      Skills: (c.matchedSkills || c.skills || []).join('; '),
+      Skills: (c.skills || []).join('; '),
       'Missing Skills': (c.missingSkills || []).join('; '),
       Shortlisted: c.shortlisted ? 'Yes' : 'No',
       Status: c.status || 'reviewing',
@@ -642,12 +438,12 @@ export default function Results() {
     }));
   }
 
-  const shortlistedCount = candidates.filter((c) => c.shortlisted).length;
+  const {shortlistedCount,sessionTotal} = counts;
 
   const COL_HEADER = (label, col, style = {}) => (
     <th
       key={col}
-      onClick={() => toggleSort(col)}
+      aria-sort={sort.col === col ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
       style={{
         padding: '8px 10px',
         cursor: 'pointer',
@@ -656,10 +452,10 @@ export default function Results() {
         ...style,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      <button onClick={() => toggleSort(col)}>
         {label}
         <SortIcon col={col} sort={sort} />
-      </div>
+      </button>
     </th>
   );
 
@@ -667,7 +463,7 @@ export default function Results() {
     <AppShell>
       <PageHeader
         title="Candidates"
-        subtitle={`${candidates.length} total · ${shortlistedCount} shortlisted`}
+        subtitle={`${sessionTotal} total · ${shortlistedCount} shortlisted`}
         actions={
           <>
             {activeSessionId && (
@@ -726,7 +522,7 @@ export default function Results() {
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 2, background: 'var(--bg-subtle)', padding: 3, borderRadius: 5, border: '1px solid var(--border)' }}>
             {[
-              { key: 'all', label: `All (${candidates.length})` },
+              { key: 'all', label: `All (${sessionTotal})` },
               { key: 'shortlisted', label: `Shortlisted (${shortlistedCount})` },
               { key: 'reviewing', label: 'Reviewing' },
               { key: 'rejected', label: 'Rejected' },
@@ -867,7 +663,7 @@ export default function Results() {
                 ) : (
                   pageRows.map((c, i) => {
                     const score = c.scoreBreakdown?.total ?? c.score ?? 0;
-                    const rank = (page - 1) * PAGE_SIZE + i + 1;
+                    const rank = c.rank ?? '—';
                     return (
                       <tr
                         key={c.id}
@@ -920,7 +716,7 @@ export default function Results() {
                         </td>
                         {/* Exp */}
                         <td style={{ padding: '9px 10px', fontSize: 12, color: 'var(--text-2)', fontFamily: 'var(--font-mono)' }}>
-                          {c.experience ? `${c.experience}y` : '—'}
+                          {c.experience != null ? `${c.experience}y` : '—'}
                         </td>
                         {/* Education */}
                         <td style={{ padding: '9px 10px', fontSize: 11, color: 'var(--text-2)', maxWidth: 110 }}>
@@ -1047,7 +843,7 @@ export default function Results() {
               }}
             >
               <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
-                {filtered.length} results · page {page} of {totalPages}
+                {counts.total} results · page {page} of {totalPages}
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button
@@ -1065,7 +861,7 @@ export default function Results() {
                 >
                   ‹ Prev
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                {Array.from({ length: Math.min(totalPages,5) }, (_, i) => Math.max(1,Math.min(page-2,totalPages-4))+i).map((n) => (
                   <button
                     key={n}
                     onClick={() => setPage(n)}
@@ -1106,6 +902,7 @@ export default function Results() {
 
       {/* Candidate drawer */}
       {selected && (
+        <Modal label="Candidate details" onDismiss={()=>setSelectedId(null)}>
         <>
           <div
             style={{
@@ -1117,17 +914,19 @@ export default function Results() {
             onClick={() => setSelectedId(null)}
           />
           <CandidateDrawer
-            candidate={selected}
+            candidate={{...(detail?._id === selectedId ? detail : {}), ...selected}}
             onClose={() => setSelectedId(null)}
             onShortlist={toggleShortlist}
             onReject={rejectCandidate}
             onNote={saveNote}
           />
         </>
+        </Modal>
       )}
 
       {/* Add Candidate Modal */}
       {showAddModal && (
+        <Modal label="Add candidate" onDismiss={()=>!candSaving && !parsingFile && cancelCandidate()}>
         <div
           style={{
             position: 'fixed',
@@ -1154,7 +953,7 @@ export default function Results() {
           >
             <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4, color: 'var(--text)' }}>Add New Candidate</h3>
             <p style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 20 }}>
-              Manually insert a candidate profile. Scoring weights are calibrated automatically.
+              Manually insert a candidate profile. Scores use the session’s published rubric.
             </p>
 
             <form onSubmit={handleAddCandidate} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1188,8 +987,7 @@ export default function Results() {
                     <button
                       type="button"
                       onClick={() => {
-                        setAttachedResumeId(null);
-                        setAttachedResumeName('');
+                        clearCandidateForm();
                       }}
                       style={{
                         background: 'none',
@@ -1223,7 +1021,7 @@ export default function Results() {
                       </span>
                       <input
                         type="file"
-                        accept=".pdf,.docx,.doc"
+                        accept=".pdf,.docx"
                         onChange={handleAttachResume}
                         style={{ display: 'none' }}
                       />
@@ -1258,26 +1056,6 @@ export default function Results() {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-2)' }}>Match Score (0 - 100)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={candScore}
-                    onChange={(e) => setCandScore(e.target.value)}
-                    required
-                    style={{
-                      padding: '6px 10px',
-                      border: '1px solid var(--border-strong)',
-                      borderRadius: 'var(--radius)',
-                      fontSize: 13,
-                      outline: 'none',
-                      background: 'transparent',
-                      color: 'var(--text)',
-                    }}
-                  />
-                </div>
                 <Input
                   label="Experience (Years)"
                   type="number"
@@ -1328,7 +1106,7 @@ export default function Results() {
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={cancelCandidate} disabled={parsingFile || candSaving}
                   style={{
                     padding: '6px 12px',
                     background: 'none',
@@ -1361,17 +1139,19 @@ export default function Results() {
             </form>
           </div>
         </div>
+        </Modal>
       )}
 
       {/* Update JD Modal */}
       {showJdModal && (
+        <Modal label="Update job description" onDismiss={()=>!jdSaving && setShowJdModal(false)}>
         <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(3px)' }} onClick={() => !jdSaving && setShowJdModal(false)} />
           <div style={{ position: 'relative', width: '90%', maxWidth: 700, background: 'var(--bg-panel)', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow)', display: 'flex', flexDirection: 'column', maxHeight: '85vh', animation: 'fadeIn 0.2s ease-out' }}>
             {/* Header */}
             <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ fontSize: 16, fontWeight: 600 }}>Update Job Description</h3>
-              <button onClick={() => setShowJdModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer' }}><X size={18} /></button>
+              <button aria-label="Close dialog" onClick={() => setShowJdModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer' }}><X size={18} /></button>
             </div>
             
             {/* Content */}
@@ -1428,16 +1208,18 @@ export default function Results() {
             </div>
           </div>
         </div>
+        </Modal>
       )}
 
       {/* Weights Modal */}
       {showWeightsModal && (
+        <Modal label="Scoring weights" onDismiss={()=>!weightsSaving && setShowWeightsModal(false)}>
         <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(3px)' }} onClick={() => !weightsSaving && setShowWeightsModal(false)} />
           <div style={{ position: 'relative', width: '90%', maxWidth: 500, background: 'var(--bg-panel)', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow)', display: 'flex', flexDirection: 'column', maxHeight: '85vh', animation: 'fadeIn 0.2s ease-out' }}>
             <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ fontSize: 16, fontWeight: 600 }}>Calibrate Scoring Ratios</h3>
-              <button onClick={() => setShowWeightsModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer' }}><X size={18} /></button>
+              <button aria-label="Close dialog" onClick={() => setShowWeightsModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer' }}><X size={18} /></button>
             </div>
             
             <div style={{ padding: 20, overflowY: 'auto' }}>
@@ -1477,7 +1259,7 @@ export default function Results() {
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>🔑 Essential Keywords</span>
+                      <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>Optional skills</span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{weights.keyword}%</span>
                     </div>
                     <input type="range" min="0" max="100" value={weights.keyword} onChange={(e) => handleWeightChange('keyword', e.target.value)} style={{ accentColor: 'var(--accent)', cursor: 'pointer', width: '100%' }} />
@@ -1508,6 +1290,7 @@ export default function Results() {
             </div>
           </div>
         </div>
+        </Modal>
       )}
     </AppShell>
   );

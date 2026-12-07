@@ -34,13 +34,13 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
     setShowResume(false);
   }, [candidate.id]);
 
-  function saveNote() {
-    onNote(candidate.id, note);
+  async function saveNote() {
+    if (await onNote(candidate.id, note) === false) return;
     setNoteSaved(true);
     setTimeout(() => setNoteSaved(false), 1800);
   }
 
-  const bd = candidate.scoreBreakdown || {};
+
 
   return (
     <div
@@ -90,7 +90,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
             </div>
           </div>
         </div>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 2 }}>
+        <button aria-label="Close candidate details" onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 2 }}>
           <X size={16} />
         </button>
       </div>
@@ -174,35 +174,14 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
           <p style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
             Score Breakdown
           </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {[
-              { label: 'Skills match', val: bd.skills || 0, max: 50 },
-              { label: 'Experience', val: bd.experience || 0, max: 25 },
-              { label: 'Education', val: bd.education || 0, max: 15 },
-              { label: 'Keyword similarity', val: bd.keyword || 0, max: 10 },
-            ].map(({ label, val, max }) => (
-              <div key={label}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-2)' }}>{label}</span>
-                  <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>
-                    {val} / {max}
-                  </span>
-                </div>
-                <div style={{ height: 5, background: 'var(--bg-hover)', borderRadius: 3, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      width: `${(val / max) * 100}%`,
-                      height: '100%',
-                      background: (val / max) >= 0.7 ? 'var(--green)' : (val / max) >= 0.5 ? 'var(--orange)' : 'var(--red)',
-                      borderRadius: 3,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+          <p>{candidate.recommendation || 'Awaiting evidence-based scoring'}</p>
+          {(candidate.criteria || []).map(c => <div key={c.group + c.label} style={{ marginBottom: 6 }}>
+            <strong>{c.label}</strong> · {c.outcome} · {Number(c.points || 0).toFixed(1)} points
+            {c.evidence && <blockquote>{c.evidence}</blockquote>}
+          </div>)}
         </div>
 
+        {candidate.skills?.length > 0 && <p>Profile skills: {candidate.skills.join(', ')}</p>}
         {/* Skills */}
         {((candidate.matchedSkills || candidate.skills)?.length > 0 || candidate.missingSkills?.length > 0) && (
           <div style={{ marginBottom: 16 }}>
@@ -219,7 +198,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
             </div>
             <p style={{ fontSize: 10, color: 'var(--text-3)', marginTop: 6 }}>
               <span style={{ color: 'var(--green)' }}>■</span> matched &nbsp;
-              <span style={{ color: 'var(--red)' }}>■</span> missing from JD
+              <span style={{ color: 'var(--red)' }}>■</span> missing evidence
             </p>
           </div>
         )}
@@ -236,7 +215,7 @@ export default function CandidateDrawer({ candidate, onClose, onShortlist, onRej
             }}
           >
             <p style={{ fontSize: 11, fontWeight: 500, color: 'var(--orange)', marginBottom: 4 }}>
-              Missing required skills
+              Job skills without matching evidence
             </p>
             <p style={{ fontSize: 11, color: 'var(--text-2)', lineHeight: 1.6 }}>
               {candidate.missingSkills.slice(0, 5).join(', ')}

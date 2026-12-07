@@ -20,19 +20,15 @@ function calculateHoverColor(hex) {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
-    const stored = localStorage.getItem('hw_user');
-    return stored ? JSON.parse(stored) : null;
+    Object.keys(sessionStorage).filter(k=>k.startsWith('hw_cache_') || k==='hw_results').forEach(k=>sessionStorage.removeItem(k));
+    localStorage.removeItem('hw_user');
+    const stored = sessionStorage.getItem('hw_user');
+    try { return stored ? JSON.parse(stored) : null; } catch { sessionStorage.removeItem('hw_user'); return null; }
   });
 
-  const [sessions, setSessions] = useState(() => {
-    try {
-      const cached = sessionStorage.getItem('hw_cache_sessions');
-      return cached ? JSON.parse(cached) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const [sessionsError,setSessionsError] = useState('');
+  const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(() => {
     return localStorage.getItem('hw_active_session_id') || '';
   });
@@ -58,36 +54,40 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!user) return;
 
+    let current = true;
     async function fetchServerSessions() {
       try {
         const res = await api.get('/screening');
-        if (res && Array.isArray(res)) {
+        if (current && Array.isArray(res)) {
           setSessions(res);
-          sessionStorage.setItem('hw_cache_sessions', JSON.stringify(res));
+          setSessionsError('');
           
           // Set initial active session if none selected
-          if (res.length > 0 && !activeSessionId) {
+          if (res.length > 0 && !res.some(s => s._id === activeSessionId)) {
             const firstId = res[0]._id || res[0].id;
             changeActiveSession(firstId);
           }
         }
       } catch (err) {
-        console.error('Failed to load server sessions:', err);
+        if (current) setSessionsError('Could not load screening sessions.');
       }
     }
     
     fetchServerSessions();
-  }, [user]);
+    return () => { current = false; };
+  }, [user,sessionRevision]);
 
   function login(userData) {
-    localStorage.setItem('hw_user', JSON.stringify(userData));
+    sessionStorage.setItem('hw_user', JSON.stringify(userData));
     setUser(userData);
   }
 
-  function logout() {
-    localStorage.removeItem('hw_user');
+  async function logout() {
+    try { await api.post('/auth/logout',{}); }
+    catch { alert('Signed out in this tab. The server could not confirm token revocation.'); }
+    Object.keys(sessionStorage).filter(k=>k.startsWith('hw_import_')).forEach(k=>sessionStorage.removeItem(k));
+    sessionStorage.removeItem('hw_user');
     localStorage.removeItem('hw_active_session_id');
-    sessionStorage.removeItem('hw_cache_sessions');
     setUser(null);
     setSessions([]);
     setActiveSessionId('');
@@ -101,7 +101,6 @@ export function AuthProvider({ children }) {
   function addNewSession(newSession) {
     const updated = [newSession, ...sessions];
     setSessions(updated);
-    sessionStorage.setItem('hw_cache_sessions', JSON.stringify(updated));
     changeActiveSession(newSession._id || newSession.id);
   }
 
@@ -110,15 +109,14 @@ export function AuthProvider({ children }) {
       await api.delete(`/screening/${id}`);
       const updated = sessions.filter((s) => s.id !== id && s._id !== id);
       setSessions(updated);
-      sessionStorage.setItem('hw_cache_sessions', JSON.stringify(updated));
       
       // Clean up cached candidates for this session
-      sessionStorage.removeItem(`hw_cache_candidates_${id}`);
 
       if (activeSessionId === id) {
         const nextId = updated.length > 0 ? (updated[0]._id || updated[0].id) : '';
         changeActiveSession(nextId);
       }
+      return true;
     } catch (err) {
       console.error('Failed to delete session on server:', err);
       alert('Failed to delete session from server.');
@@ -135,7 +133,7 @@ export function AuthProvider({ children }) {
           ...updatedUser,
           token: user?.token
         };
-        localStorage.setItem('hw_user', JSON.stringify(completeUser));
+        sessionStorage.setItem('hw_user', JSON.stringify(completeUser));
         setUser(completeUser);
         return completeUser;
       }
@@ -152,7 +150,8 @@ export function AuthProvider({ children }) {
         login,
         logout,
         sessions,
-        setSessions,
+        sessionsError,
+        refreshSessions: () => setSessionRevision(n=>n+1),
         activeSessionId,
         changeActiveSession,
         addNewSession,
