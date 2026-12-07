@@ -31,11 +31,6 @@ For integration and browser checks, start the API on port 4100 with `CLIENT_URL=
 
 PDFs need extractable text. OCR and legacy DOC are outside the supported formats. Skill and qualification recognition is rule-based and depends on vocabulary and context. Use a recruiter to review evidence and decide status. New uploads retain derived data and excerpts. Contact details, evidence and exports still need a deployment-specific privacy and retention policy.
 
-- [Technical documentation](docs/HireWise_Technical_Documentation.md)
-- [Ranking evaluation](docs/HireWise_Ranking_Evaluation.md)
-- [Review corrections](docs/HireWise_Review_Corrections.md)
-- [Implementation log](docs/HireWise_Implementation_Log.md)
-
 ## Deployment and retention
 
 The frontend uses Vite. Its production bundle is written to `frontend/build`. Set `REACT_APP_API_URL` at build time and route SPA paths to `index.html`. The API checks Poppler and transaction-capable MongoDB during startup. Run `node scripts/preflight.js` from the backend directory against an existing database before an upgrade. It reports duplicate candidate/document links and legacy full-text records without changing them. Back up the database and reconcile duplicates with the reviewer before building the unique index.
