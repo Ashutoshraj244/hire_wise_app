@@ -22,7 +22,7 @@
     "express-validator": "^7.0.1",
     "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.24.12",
+    "mongoose": "^9.13.7",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "saxes": "^6.0.0",
