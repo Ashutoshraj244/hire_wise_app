@@ -2,10 +2,13 @@ const Session = require('../modules/screening/session.model');
 const Job = require('../modules/jobs/job.model');
 const Resume = require('../modules/resumes/resume.model');
 const Candidate = require('../modules/candidates/candidate.model');
+const { UploadBatch, UploadFile } = require('../modules/resumes/upload-batch.model');
 
 async function removePipeline(session, tx) {
   await Candidate.deleteMany({sessionId:session._id}).session(tx);
   await Resume.deleteMany({sessionId:session._id}).session(tx);
+  await UploadFile.deleteMany({sessionId:session._id}).session(tx);
+  await UploadBatch.deleteMany({sessionId:session._id}).session(tx);
   await session.deleteOne({session:tx});
   if (!await Session.exists({jobId:session.jobId}).session(tx)) {
     await Job.deleteOne({_id:session.jobId,createdBy:session.createdBy,importCreated:true}).session(tx);
@@ -18,7 +21,12 @@ async function expirePipelines(filter, requireEmpty) {
   for (const draft of drafts) {
     await Session.db.transaction(async tx => {
       const session = await Session.findOne({...filter,_id:draft._id}).session(tx);
-      if (session && (!requireEmpty || !await Candidate.exists({sessionId:session._id}).session(tx))) await removePipeline(session,tx);
+      if (!session) return;
+      if (requireEmpty) {
+        if (await Candidate.exists({sessionId:session._id}).session(tx)) return;
+        if (await UploadBatch.exists({sessionId:session._id, finishedAt:null, expiresAt:{$gt:new Date()}}).session(tx)) return;
+      }
+      await removePipeline(session,tx);
     });
   }
 }

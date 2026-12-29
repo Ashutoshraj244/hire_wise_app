@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const base = process.env.TEST_API_URL || 'http://localhost:4100';
 
 function client(token) {
@@ -76,6 +77,55 @@ test('owned pipeline, document ingestion, consistent runs, review and cleanup', 
   for (const s of [sid,fresh._id]) await own('DELETE','/api/screening/'+s,200);
   await own('GET',record,404);
   await own('DELETE','/api/jobs/'+job._id,200);
+});
+
+test('queued uploads report progress, handle bad files and can be submitted twice', { timeout: 30000 }, async () => {
+  const signup = async () => (await client()('POST', '/api/auth/register', 201, {
+    name: 'Upload test', email: randomUUID() + '@example.test', password: randomUUID(),
+  })).token;
+  const own = client(await signup());
+  const other = client(await signup());
+  const session = await own('POST', '/api/screening/draft', 200, {
+    key: randomUUID(), title: 'Queued upload', description: 'Required: React',
+  });
+  const batchId = randomUUID();
+  const route = '/api/resumes/batches/' + batchId;
+  const files = ['first.pdf', 'bad.txt', 'third.docx'];
+  await other('POST', route, 404, upload(session._id, files));
+  assert.deepEqual(await own('POST', route, 202, upload(session._id, files)), { batchId });
+  await own('POST', route, 202, upload(session._id, files));
+  await own('POST', route, 409, upload(session._id, ['different.pdf']));
+  await other('GET', route, 404);
+
+  let batch;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    batch = await own('GET', route, 200);
+    assert.equal(batch.total, 3);
+    assert.equal(batch.uploaded + batch.failed, batch.results.length);
+    if (batch.finished) break;
+    await delay(300);
+  }
+  assert.equal(batch.finished, true);
+  assert.equal(batch.uploaded, 2);
+  assert.ok(batch.results[1].error);
+  assert.deepEqual(batch.results.map(result => result.fileName), files);
+  const resumes = await own('GET', '/api/resumes/session/' + session._id, 200);
+  assert.equal(resumes.length, 2);
+  if (process.env.TEST_DB_URI) {
+    const mongoose = require('mongoose');
+    const db = await mongoose.createConnection(process.env.TEST_DB_URI).asPromise();
+    try {
+      assert.equal(await db.collection('uploadfiles').countDocuments({ batchId }), 3);
+      assert.equal(await db.collection('uploadfiles').countDocuments({ batchId, data: { $exists: true } }), 0);
+      await own('DELETE', '/api/screening/' + session._id, 200);
+      assert.equal(await db.collection('uploadfiles').countDocuments({ batchId }), 0);
+    } finally {
+      await db.close();
+    }
+  } else {
+    await own('DELETE', '/api/screening/' + session._id, 200);
+  }
+  await own('GET', route, 404);
 });
 
 test('expired processing lease recovers without an intermediate result', { skip: !process.env.TEST_DB_URI }, async()=>{

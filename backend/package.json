@@ -8,17 +8,21 @@
     "dev": "node --watch src/index.js",
     "test": "node --test test/scoring.test.js",
     "test:integration": "node --test test/workflow.test.js",
-    "evaluate": "node evaluation/run.js"
+    "evaluate": "node evaluation/run.js",
+    "worker": "node src/resume-worker.js",
+    "start:local": "bash scripts/start-local.sh"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "bullmq": "^6.9.7",
     "cors": "^2.8.5",
     "dotenv": "^16.3.1",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "express-validator": "^7.0.1",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.24.12",
+    "mongoose": "^9.13.7",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "saxes": "^6.0.0",
