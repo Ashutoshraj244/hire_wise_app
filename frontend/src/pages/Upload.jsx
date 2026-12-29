@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Upload, X, FileText, AlertCircle, CheckCircle2, ChevronRight, Loader2 } from 'lucide-react';
 import AppShell, { PageHeader } from '../components/layout/AppShell';
@@ -83,7 +83,12 @@ function ProcessingStep({ label, done, active }) {
 
 export default function UploadPage() {
   const navigate = useNavigate();
-  const { addNewSession } = useAuth();
+  const { user, addNewSession } = useAuth();
+  const uploadKey = 'hw_upload_' + user._id;
+  const [pendingBatch, setPendingBatch] = useState(() => localStorage.getItem(uploadKey));
+  const [progress, setProgress] = useState(null);
+  const request = useRef(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [files, setFiles] = useState([]);
 
   const [jdText, setJdText] = useState('');
@@ -91,7 +96,7 @@ export default function UploadPage() {
   const [dragging, setDragging] = useState(false);
   const [draggingJd, setDraggingJd] = useState(false);
   const [processing, setProcessing] = useState(false);
-  const [processingStep, setProcessingStep] = useState(0); // 0–4
+  const [processingStep, setProcessingStep] = useState(1);
   const [processResult, setProcessResult] = useState(null);
 
   const fileInputRef = useRef();
@@ -155,69 +160,95 @@ export default function UploadPage() {
     }
   }
 
-  async function startScreening() {
-    const validFiles = files.filter((f) => f.status === 'ready');
-    if (validFiles.length === 0) return;
-    if (!jdText.trim()) {
-      setJdError('Please enter a job description.');
-      return;
+  function forgetBatch(id) {
+    if (localStorage.getItem(uploadKey) === id) localStorage.removeItem(uploadKey);
+    setPendingBatch(localStorage.getItem(uploadKey));
+  }
+
+  async function finishBatch(id, signal, validFiles = []) {
+    let batch;
+    setProcessingStep(2);
+    do {
+      batch = await api.get('/resumes/batches/' + id, {
+        signal, validateStatus: status => status === 200 || status === 404,
+      });
+      if (!batch.sessionId) {
+        forgetBatch(id);
+        throw new Error('This upload is no longer available. Choose the files and try again.');
+      }
+      setProgress({ done: batch.results.length, total: batch.total });
+      if (!batch.finished) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    } while (!batch.finished);
+
+    const outcomes = new Map(validFiles.map((entry, i) => [entry.id, batch.results[i]]));
+    setFiles(prev => prev.map(entry => {
+      const outcome = outcomes.get(entry.id);
+      return outcome && !outcome.ok ? { ...entry, status: 'error', error: entry.file.name + ' — ' + outcome.error } : entry;
+    }));
+    const errors = batch.results.filter(result => !result.ok);
+    if (!batch.uploaded) {
+      forgetBatch(id);
+      throw new Error(errors.map(result => result.fileName + ' — ' + result.error).join('; '));
     }
+
+    setProcessingStep(3);
+    const sessionUrl = '/screening/' + batch.sessionId;
+    await api.post(sessionUrl + '/run', {}, { signal });
+    const session = await api.get(sessionUrl, { signal });
+    const storageKey = Object.keys(sessionStorage).find(key => key.startsWith('hw_import_') &&
+      sessionStorage.getItem(key) === session.importKey);
+    if (storageKey) sessionStorage.removeItem(storageKey);
+    forgetBatch(id);
+    addNewSession(session);
+    setProcessResult({ parsed: batch.uploaded, errors });
+  }
+
+  async function startScreening() {
+    const validFiles = files.filter(file => file.status === 'ready');
+    if (!pendingBatch && (!validFiles.length || !jdText.trim())) return;
     setJdError('');
     setProcessing(true);
     setProcessResult(null);
-    setProcessingStep(0);
+    setProgress(null);
+    setProcessingStep(1);
+    request.current = new AbortController();
+    const { signal } = request.current;
 
-    // Server Mode
     try {
-      setProcessingStep(1); // "Parsing uploaded files"
+      if (pendingBatch) {
+        await finishBatch(pendingBatch, signal);
+        return;
+      }
 
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jdText));
-      const storageKey = 'hw_import_' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+      const storageKey = 'hw_import_' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
       const key = sessionStorage.getItem(storageKey) || crypto.randomUUID();
-      sessionStorage.setItem(storageKey,key);
+      sessionStorage.setItem(storageKey, key);
       const session = await api.post('/screening/draft', {
-        key, description:jdText, title:jdText.trim().split('\n')[0].slice(0,100)
-      });
-      const sessionId = session._id;
-      const job = session.jobId;
+        key, description: jdText, title: jdText.trim().split('\n')[0].slice(0, 100),
+      }, { signal });
 
-      setProcessingStep(2); // "Extracting skills and experience"
-
+      const id = crypto.randomUUID();
       const formData = new FormData();
-      formData.append('sessionId', sessionId);
-      validFiles.forEach(({ file }) => {
-        formData.append('resumes', file);
+      formData.append('sessionId', session._id);
+      validFiles.forEach(({ file }) => formData.append('resumes', file));
+      localStorage.setItem(uploadKey, id);
+      setPendingBatch(id);
+      const response = await api.post('/resumes/batches/' + id, formData, {
+        signal,
+        validateStatus: status => status === 202 || (status >= 400 && status < 500 && status !== 401),
       });
-
-      const uploadRes = await api.post('/resumes/upload', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
-
-      const outcomes = new Map(validFiles.map((entry,i) => [entry.id,uploadRes.results[i]]));
-      setFiles(prev => prev.map(entry => {
-        const outcome = outcomes.get(entry.id);
-        return outcome && !outcome.ok ? {...entry,status:'error',error:entry.file.name+' — '+outcome.error} : entry;
-      }));
-      if (!uploadRes.uploaded) throw new Error(uploadRes.results.map(r=>r.error).join('; '));
-      setProcessingStep(3); // "Scoring against job description"
-      setProcessingStep(4); // "Ranking candidates"
-
-      const runRes = await api.post(`/screening/${sessionId}/run`, { jdText });
-      setProcessingStep(5);
-
-      sessionStorage.removeItem(storageKey);
-      addNewSession({ ...runRes.session, jobId:job });
-      setProcessing(false);
-      setProcessResult({
-        parsed: uploadRes.uploaded,
-        failed: uploadRes.failed || 0,
-      });
+      if (!response.batchId) {
+        forgetBatch(id);
+        throw new Error(response.message || 'Could not upload the files.');
+      }
+      await finishBatch(id, signal, validFiles);
     } catch (err) {
-      console.error(err);
-      setJdError(err.message || 'Server screening failed. Please check your connection to the API.');
-      setProcessing(false);
+      if (!signal.aborted) setJdError(err.message || 'Could not finish screening. Try again.');
+    } finally {
+      if (!signal.aborted) setProcessing(false);
     }
   }
 
@@ -361,11 +392,16 @@ export default function UploadPage() {
         {/* Processing state */}
         {processing && !processResult && (
           <Card style={{ marginTop: 20, padding: '16px 20px' }}>
-            <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Processing resumes...</p>
-            <ProcessingStep label="Parsing uploaded files"            done={processingStep > 1} active={processingStep === 1} />
-            <ProcessingStep label="Extracting skills and experience"   done={processingStep > 2} active={processingStep === 2} />
-            <ProcessingStep label="Scoring against job description"    done={processingStep > 3} active={processingStep === 3} />
-            <ProcessingStep label="Ranking candidates"                 done={processingStep > 4} active={processingStep === 4} />
+            <div role="status">
+              <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Processing resumes</p>
+              <ProcessingStep label="Uploading files" done={processingStep > 1} active={processingStep === 1} />
+              <ProcessingStep
+                label={progress ? `Reading files (${progress.done} of ${progress.total})` : 'Waiting to read files'}
+                done={processingStep > 2}
+                active={processingStep === 2}
+              />
+              <ProcessingStep label="Scoring against job description" active={processingStep === 3} />
+            </div>
           </Card>
         )}
 
@@ -388,11 +424,9 @@ export default function UploadPage() {
                       ? `${processResult.parsed} resume${processResult.parsed !== 1 ? 's' : ''} processed successfully`
                       : 'Processing complete'}
                   </p>
-                  {processResult.failed > 0 && (
-                    <p style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                      {processResult.failed} file{processResult.failed !== 1 ? 's' : ''} could not be parsed
-                    </p>
-                  )}
+                  {processResult.errors.map(({ fileName, error }, i) => (
+                    <p key={i} style={{ fontSize: 11, color: 'var(--text-2)' }}>{fileName} — {error}</p>
+                  ))}
                 </div>
               </div>
               <button
@@ -423,13 +457,13 @@ export default function UploadPage() {
             <Button
               onClick={startScreening}
               size="lg"
-              disabled={validCount === 0 || !jdText.trim()}
+              disabled={!pendingBatch && (validCount === 0 || !jdText.trim())}
               style={{ minWidth: 160 }}
             >
-              {processResult ? 'Screen Again' : 'Start Screening'}
+              {pendingBatch ? 'Resume Screening' : processResult ? 'Screen Again' : 'Start Screening'}
             </Button>
             <p style={{ fontSize: 11, color: 'var(--text-3)', alignSelf: 'center' }}>
-              {validCount === 0 ? 'Add at least one resume file' : `${validCount} file${validCount !== 1 ? 's' : ''} queued`}
+              {pendingBatch ? 'Continue with your last upload' : validCount === 0 ? 'Add at least one resume file' : `${validCount} file${validCount !== 1 ? 's' : ''} queued`}
             </p>
           </div>
         )}

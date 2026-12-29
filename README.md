@@ -13,9 +13,17 @@ npm ci --prefix frontend
 cp backend/.env.example backend/.env
 ```
 
-Set `JWT_SECRET` in `backend/.env` using a random value from `openssl rand -hex 32`. Compose provides a local replica set on port 27019. The API requires transaction-capable MongoDB. Existing databases should be backed up and checked for duplicate candidate rows sharing a session and linked resume before upgrading. Review ownership and preserve human decisions when reconciling any duplicates.
+Set `JWT_SECRET` in `backend/.env` using a random value from `openssl rand -hex 32`. Compose starts a MongoDB replica set on port 27019 and Redis on port 6379. The API requires transaction-capable MongoDB. Existing databases should be backed up and checked for duplicate candidate rows sharing a session and linked resume before upgrading. Review ownership and preserve human decisions when reconciling any duplicates.
 
-Run `npm start --prefix backend` and `npm start --prefix frontend` in separate terminals. Open `http://localhost:3000`, register a local user and upload synthetic documents. The API defaults to port 4000 and allows the origin configured in `CLIENT_URL`. Set `REACT_APP_API_URL` when hosting on another origin. Use `/health` for process liveness and `/ready` for database readiness.
+Run these in three terminals:
+
+```sh
+npm start --prefix backend
+npm run worker --prefix backend
+npm start --prefix frontend
+```
+
+Open `http://localhost:3000`, register a local user and upload synthetic documents. The API defaults to port 4000 and allows the origin configured in `CLIENT_URL`. Set `REACT_APP_API_URL` when hosting on another origin. Use `/health` for process liveness and `/ready` for database readiness.
 
 ## Verification
 
@@ -25,7 +33,15 @@ npm run evaluate --prefix backend
 CI=true npm run build --prefix frontend
 ```
 
-For integration and browser checks, start the API on port 4100 with `CLIENT_URL=http://localhost:3100`. Start the frontend on port 3100 with `REACT_APP_API_URL=http://localhost:4100`. Set `TEST_DB_URI` to the same disposable replica-set database the API uses, then run `npm run test:integration --prefix backend`. Install Playwright Chromium from `frontend` with `npx playwright install chromium` and run `npm run test:e2e --prefix frontend`. CI performs these steps.
+For integration and browser checks, start the API on port 4100 with `CLIENT_URL=http://localhost:3100`. Start the worker with the same test `MONGO_URI` and use a separate Redis database or instance if a development worker is running. Start the frontend on port 3100 with `REACT_APP_API_URL=http://localhost:4100`. Set `TEST_DB_URI` to the same disposable replica-set database the API uses, then run `npm run test:integration --prefix backend`. Install Playwright Chromium from `frontend` with `npx playwright install chromium` and run `npm run test:e2e --prefix frontend`. CI performs these steps.
+
+## Resume uploads
+
+Batch uploads are saved in MongoDB and picked up by the resume worker. The upload page shows progress and lets the same user resume screening after reopening the page on the same browser. The worker keeps reading files while the page is closed. Return to the upload page to finish scoring.
+
+Redis is used by BullMQ for job IDs, locks, and retries. Resume files, progress, and screening results are stored in MongoDB. The worker deletes the file bytes as each file finishes. Bulk upload records expire after 24 hours, and deleting the screening session deletes its upload records.
+
+For a deployment, run the worker alongside the API with the same `MONGO_URI` and Poppler installed. Set `REDIS_URL` on the worker. Keep Redis private, enable persistence and use the `noeviction` policy. Use a separate Redis database or instance for each environment. While Redis or the worker is down, the API can still accept uploads. The worker picks them up when it comes back.
 
 ## Usage limits
 

@@ -99,9 +99,9 @@ export function AuthProvider({ children }) {
   }
 
   function addNewSession(newSession) {
-    const updated = [newSession, ...sessions];
-    setSessions(updated);
-    changeActiveSession(newSession._id || newSession.id);
+    const id = newSession._id || newSession.id;
+    setSessions(current => [newSession, ...current.filter(session => (session._id || session.id) !== id)]);
+    changeActiveSession(id);
   }
 
   async function deleteSession(id) {

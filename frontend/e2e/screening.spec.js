@@ -18,8 +18,16 @@ test('document screening, full-session search, export and deep link',async({page
   const fixtures=path.resolve(__dirname,'../../backend/test/fixtures');
   await page.locator('input[type=file][multiple]').setInputFiles(['profile.docx','profile.pdf'].map(f=>path.join(fixtures,f)));
   await page.locator('textarea').fill('Required: React and TypeScript');
+  const batchUrl = '**/api/resumes/batches/*';
+  await page.route(batchUrl, route => route.request().method() === 'GET' ? route.abort() : route.continue());
+  const submitted = page.waitForResponse(response => response.url().includes('/resumes/batches/') &&
+    response.request().method() === 'POST');
   await page.getByRole('button',{name:'Start Screening'}).click();
-  await expect(page.getByText('2 resumes processed successfully')).toBeVisible();
+  expect((await submitted).status()).toBe(202);
+  await page.reload();
+  await page.unroute(batchUrl);
+  await page.getByRole('button', { name: 'Resume Screening' }).click();
+  await expect(page.getByText('2 resumes processed successfully')).toBeVisible({ timeout: 15000 });
   await page.getByText('View Results',{exact:true}).click();
   await expect(page).toHaveURL(/results\/[a-f0-9]{24}/);
   await expect(page.getByText('Ada Example',{exact:true})).toBeVisible();
