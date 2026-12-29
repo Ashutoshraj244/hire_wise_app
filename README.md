@@ -15,10 +15,15 @@ cp backend/.env.example backend/.env
 
 Set `JWT_SECRET` in `backend/.env` using a random value from `openssl rand -hex 32`. Compose starts a MongoDB replica set on port 27019 and Redis on port 6379. The API requires transaction-capable MongoDB. Existing databases should be backed up and checked for duplicate candidate rows sharing a session and linked resume before upgrading. Review ownership and preserve human decisions when reconciling any duplicates.
 
-Start the API and worker together, then start the frontend in a second terminal.
+From the repository root, start the API and the resume worker together.
 
 ```sh
 npm run start:local --prefix backend
+```
+
+Wait for both `API ready on port 4000` and `Resume worker ready`. Leave that terminal running and start the frontend in a second one.
+
+```sh
 npm start --prefix frontend
 ```
 
@@ -36,11 +41,13 @@ For integration and browser checks, start the API on port 4100 with `CLIENT_URL=
 
 ## Resume uploads
 
-Batch uploads are saved in MongoDB and picked up by the resume worker. The upload page shows progress and lets the same user check results after reopening the page on the same browser. The worker reads the files and ranks candidates even after the tab closes. Open the session from the dashboard to see the results.
+Choose up to 20 PDF or DOCX resumes (5 MiB per file), enter the job description and select **Start Screening**. Once the upload finishes, you can close the tab. The worker reads the files and ranks the candidates. Later, sign in and open the session from the dashboard. On the same browser, **Check Results** on the upload page also takes you back to your last upload.
 
-Redis is used by BullMQ for job IDs, locks, and retries. Resume files, progress, and screening results are stored in MongoDB. The worker deletes the file bytes as each file finishes. Bulk upload records expire after 24 hours, and deleting the screening session deletes its upload records.
+MongoDB holds the uploaded files, per-file progress and ranked results. BullMQ uses Redis to track which batches are waiting or running and when to retry them. The worker removes each original file after processing it.
 
-For a deployment, run the worker alongside the API with the same `MONGO_URI` and Poppler installed. Set `REDIS_URL` on the worker. Keep Redis private, enable persistence and use the `noeviction` policy. Use a separate Redis database or instance for each environment. While Redis or the worker is down, the API can still accept uploads. The worker picks them up when it comes back.
+If a batch stops moving, check that Redis is running and look for `Resume worker ready` in the backend logs. The API can accept a batch during an outage. The worker picks it up after recovery if it is still within the 24-hour upload window. Completed screening results follow the session retention settings below.
+
+When running the processes separately, use `npm start --prefix backend` for the API and `npm run worker --prefix backend` for the worker. Give both the same `MONGO_URI` and install Poppler on both hosts. Set `REDIS_URL` on the worker. Keep Redis private, enable persistence and use the `noeviction` policy. Give each environment its own Redis database or instance.
 
 ## Usage limits
 
