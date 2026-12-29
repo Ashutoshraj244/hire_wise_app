@@ -62,7 +62,8 @@ router.get('/batches/:batchId', requireAuth, batchId, asyncHandler(async (req, r
   const results = files.map(({ fileName, result }) => ({ fileName, ...result }));
   const uploaded = results.filter(result => result.ok).length;
   res.set('Cache-Control', 'no-store').json({
-    sessionId: batch.sessionId, finished: results.length === batch.total,
+    sessionId: batch.sessionId, finished: Boolean(batch.finishedAt),
+    scoring: batch.scoring || (batch.finishedAt ? 'legacy' : 'pending'),
     total: batch.total, uploaded, failed: results.length - uploaded, results,
   });
 }));

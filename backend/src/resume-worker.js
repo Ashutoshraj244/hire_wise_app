@@ -10,6 +10,8 @@ const { mutateSession } = require('./lib/session-store');
 const { readResume, saveResume } = require('./modules/resumes/ingest');
 const { UploadBatch, UploadFile } = require('./modules/resumes/upload-batch.model');
 
+const { scoreSession } = require('./modules/screening/score-session');
+
 const queueName = 'resume-uploads';
 
 async function processBatch({ data: { batchId } }) {
@@ -38,13 +40,23 @@ async function processBatch({ data: { batchId } }) {
     });
   }
 
-  await UploadBatch.updateOne(active, { $set: { finishedAt: new Date() } });
+  await mutateSession(batch.sessionId, batch.owner, async (session, tx) => {
+    // A manual run owns this session until it commits or its lease expires.
+    if (session.status === 'processing' && session.leaseUntil > new Date()) return;
+    const completed = await UploadBatch.updateOne(
+      { ...active, expiresAt: { $gt: new Date() } },
+      { $set: { finishedAt: new Date(), scoring: 'done' } }, { session: tx },
+    );
+    if (completed.modifiedCount && await UploadFile.exists({ batchId, 'result.ok': true }).session(tx)) {
+      await scoreSession(session, tx);
+    }
+  });
 }
 
 async function failBatch(batchId) {
   await mongoose.connection.transaction(async tx => {
     const batch = await UploadBatch.findOneAndUpdate(
-      { _id: batchId, finishedAt: null }, { $set: { finishedAt: new Date() } }, { session: tx },
+      { _id: batchId, finishedAt: null }, { $set: { finishedAt: new Date(), scoring: 'failed' } }, { session: tx },
     );
     if (!batch) return;
     await UploadFile.updateMany({ batchId, result: null }, {

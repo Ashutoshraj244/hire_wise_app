@@ -15,11 +15,10 @@ cp backend/.env.example backend/.env
 
 Set `JWT_SECRET` in `backend/.env` using a random value from `openssl rand -hex 32`. Compose starts a MongoDB replica set on port 27019 and Redis on port 6379. The API requires transaction-capable MongoDB. Existing databases should be backed up and checked for duplicate candidate rows sharing a session and linked resume before upgrading. Review ownership and preserve human decisions when reconciling any duplicates.
 
-Run these in three terminals:
+Start the API and worker together, then start the frontend in a second terminal.
 
 ```sh
-npm start --prefix backend
-npm run worker --prefix backend
+npm run start:local --prefix backend
 npm start --prefix frontend
 ```
 
@@ -37,7 +36,7 @@ For integration and browser checks, start the API on port 4100 with `CLIENT_URL=
 
 ## Resume uploads
 
-Batch uploads are saved in MongoDB and picked up by the resume worker. The upload page shows progress and lets the same user resume screening after reopening the page on the same browser. The worker keeps reading files while the page is closed. Return to the upload page to finish scoring.
+Batch uploads are saved in MongoDB and picked up by the resume worker. The upload page shows progress and lets the same user check results after reopening the page on the same browser. The worker reads the files and ranks candidates even after the tab closes. Open the session from the dashboard to see the results.
 
 Redis is used by BullMQ for job IDs, locks, and retries. Resume files, progress, and screening results are stored in MongoDB. The worker deletes the file bytes as each file finishes. Bulk upload records expire after 24 hours, and deleting the screening session deletes its upload records.
 

@@ -7,6 +7,7 @@ const uploadBatchSchema = new mongoose.Schema({
   requestHash: { type: String, required: true },
   total: { type: Number, required: true },
   finishedAt: Date,
+  scoring: { type: String, enum: ['done', 'failed'] },
   expiresAt: { type: Date, required: true, expires: 0 },
 }, { timestamps: true });
 

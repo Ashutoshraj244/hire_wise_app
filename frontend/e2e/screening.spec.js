@@ -24,9 +24,24 @@ test('document screening, full-session search, export and deep link',async({page
     response.request().method() === 'POST');
   await page.getByRole('button',{name:'Start Screening'}).click();
   expect((await submitted).status()).toBe(202);
-  await page.reload();
-  await page.unroute(batchUrl);
-  await page.getByRole('button', { name: 'Resume Screening' }).click();
+  const batchEndpoint = (await submitted).url();
+  const context = page.context();
+  await page.close();
+  await expect.poll(async () => {
+    const headers = { Authorization: 'Bearer ' + token };
+    const batch = await (await request.get(batchEndpoint, { headers })).json();
+    if (!batch.finished) return false;
+    const session = await (await request.get(api + '/api/screening/' + batch.sessionId, { headers })).json();
+    return session.status === 'completed' && Boolean(session.topCandidate);
+  }, { timeout: 20000 }).toBe(true);
+  page = await context.newPage();
+  await page.goto('/login');
+  await page.locator('input[type=email]').fill(email);
+  await page.locator('input[type=password]').fill(password);
+  await page.locator('button[type=submit]').click();
+  await expect(page).toHaveURL(/dashboard/);
+  await page.goto('/upload');
+  await page.getByRole('button', { name: 'Check Results' }).click();
   await expect(page.getByText('2 resumes processed successfully')).toBeVisible({ timeout: 15000 });
   await page.getByText('View Results',{exact:true}).click();
   await expect(page).toHaveURL(/results\/[a-f0-9]{24}/);

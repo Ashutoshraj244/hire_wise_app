@@ -9,7 +9,8 @@
     "test": "node --test test/scoring.test.js",
     "test:integration": "node --test test/workflow.test.js",
     "evaluate": "node evaluation/run.js",
-    "worker": "node src/resume-worker.js"
+    "worker": "node src/resume-worker.js",
+    "start:local": "bash scripts/start-local.sh"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

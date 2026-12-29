@@ -177,6 +177,7 @@ export default function UploadPage() {
         throw new Error('This upload is no longer available. Choose the files and try again.');
       }
       setProgress({ done: batch.results.length, total: batch.total });
+      if (batch.uploaded && batch.results.length === batch.total) setProcessingStep(3);
       if (!batch.finished) {
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
@@ -195,7 +196,11 @@ export default function UploadPage() {
 
     setProcessingStep(3);
     const sessionUrl = '/screening/' + batch.sessionId;
-    await api.post(sessionUrl + '/run', {}, { signal });
+    if (batch.scoring === 'failed') {
+      forgetBatch(id);
+      throw new Error('Screening failed. Open the session to retry scoring.');
+    }
+    if (batch.scoring === 'legacy') await api.post(sessionUrl + '/run', {}, { signal });
     const session = await api.get(sessionUrl, { signal });
     const storageKey = Object.keys(sessionStorage).find(key => key.startsWith('hw_import_') &&
       sessionStorage.getItem(key) === session.importKey);
@@ -460,10 +465,10 @@ export default function UploadPage() {
               disabled={!pendingBatch && (validCount === 0 || !jdText.trim())}
               style={{ minWidth: 160 }}
             >
-              {pendingBatch ? 'Resume Screening' : processResult ? 'Screen Again' : 'Start Screening'}
+              {pendingBatch ? 'Check Results' : processResult ? 'Screen Again' : 'Start Screening'}
             </Button>
             <p style={{ fontSize: 11, color: 'var(--text-3)', alignSelf: 'center' }}>
-              {pendingBatch ? 'Continue with your last upload' : validCount === 0 ? 'Add at least one resume file' : `${validCount} file${validCount !== 1 ? 's' : ''} queued`}
+              {pendingBatch ? 'Check your last upload' : validCount === 0 ? 'Add at least one resume file' : `${validCount} file${validCount !== 1 ? 's' : ''} queued`}
             </p>
           </div>
         )}
